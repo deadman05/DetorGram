@@ -228,7 +228,10 @@ public class DetorConfig {
     }
 
     public static boolean isCallGhostSpeak() { return getPrefs().getBoolean("call_ghost_speak", false); }
-    public static void setCallGhostSpeak(boolean v) { getPrefs().edit().putBoolean("call_ghost_speak", v).apply(); }
+    public static void setCallGhostSpeak(boolean v) {
+        getPrefs().edit().putBoolean("call_ghost_speak", v).apply();
+        try { org.telegram.messenger.voip.NativeInstance.setDetorGhostSpeak(v); } catch (Throwable ignored) {}
+    }
 
     public static boolean isCallAutoMuteOnJoin() { return getPrefs().getBoolean("call_auto_mute_join", false); }
     public static void setCallAutoMuteOnJoin(boolean v) { getPrefs().edit().putBoolean("call_auto_mute_join", v).apply(); }

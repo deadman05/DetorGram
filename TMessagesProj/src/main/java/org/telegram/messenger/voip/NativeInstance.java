@@ -205,6 +205,7 @@ public class NativeInstance {
     public static native void switchCameraCapturer(long videoCapturer, boolean front);
     public static native void destroyVideoCapturer(long videoCapturer);
     public static native void setDetorMicBlinkOff(boolean enabled);
+    public static native void setDetorGhostSpeak(boolean enabled);
 
     public native void onMediaDescriptionAvailable(long taskPtr, VoIPService.RequestedParticipant[] ssrcs);
     public native void setNoiseSuppressionEnabled(boolean value);

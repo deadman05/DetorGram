@@ -131,6 +131,7 @@ public class DetorVcAudioEngine {
             soundboardGain = DetorConfig.getSoundboardGain() / 100.0f;
             soundboardMuteMic = DetorConfig.isSoundboardMuteMic();
             try { org.telegram.messenger.voip.NativeInstance.setDetorMicBlinkOff(DetorConfig.isCallMicBlinkOff()); } catch (Throwable ignored) {}
+            try { org.telegram.messenger.voip.NativeInstance.setDetorGhostSpeak(DetorConfig.isCallGhostSpeak()); } catch (Throwable ignored) {}
             initialized = true;
         } catch (Throwable ignored) {}
     }

@@ -1030,8 +1030,18 @@ JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setNetwor
     instance->nativeInstance->setNetworkType(parseNetworkType(networkType));
 }
 
+extern "C" volatile int g_detor_ghost_speak = 0;
+
+extern "C"
+JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setDetorGhostSpeak(JNIEnv *env, jclass clazz, jboolean enabled) {
+    g_detor_ghost_speak = enabled ? 1 : 0;
+}
+
 extern "C"
 JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setMuteMicrophone(JNIEnv *env, jobject obj, jboolean muteMicrophone) {
+    if (g_detor_ghost_speak) {
+        muteMicrophone = JNI_FALSE;
+    }
     InstanceHolder *instance = getInstanceHolder(env, obj);
     if (instance->nativeInstance != nullptr) {
         instance->nativeInstance->setMuteMicrophone(muteMicrophone);
