@@ -10309,18 +10309,6 @@ public class MessagesController extends BaseController implements NotificationCe
                 req.channel.access_hash = peer.access_hash;
                 req.max_id = max_id_delete > 0 ? max_id_delete : Integer.MAX_VALUE;
                 getConnectionsManager().sendRequest(req, (response, error) -> {
-                    if (error != null && pin && DetorConfig.isUnlimitedPinsEnabled()) {
-                        DetorConfig.setLocalPin(currentAccount, dialogId, true);
-                        AndroidUtilities.runOnUIThread(() -> {
-                            TLRPC.Dialog ld = dialogs_dict.get(dialogId);
-                            if (ld != null) {
-                                ld.pinned = true;
-                                ld.pinnedNum = DetorConfig.getLocalPinOrder(currentAccount, dialogId);
-                                sortDialogs(null);
-                                getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
-                            }
-                        });
-                    }
                     if (newTaskId != 0) {
                         getMessagesStorage().removePendingTask(newTaskId);
                     }
@@ -17416,7 +17404,21 @@ public class MessagesController extends BaseController implements NotificationCe
                     newTaskId = taskId;
                 }
 
+                final long detorPinDid = dialogId;
+                final boolean detorPinVal = pin;
                 getConnectionsManager().sendRequest(req, (response, error) -> {
+                    if (error != null && detorPinVal && DetorConfig.isUnlimitedPinsEnabled()) {
+                        DetorConfig.setLocalPin(currentAccount, detorPinDid, true);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            TLRPC.Dialog ld = dialogs_dict.get(detorPinDid);
+                            if (ld != null) {
+                                ld.pinned = true;
+                                ld.pinnedNum = DetorConfig.getLocalPinOrder(currentAccount, detorPinDid);
+                                sortDialogs(null);
+                                getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
+                            }
+                        });
+                    }
                     if (newTaskId != 0) {
                         getMessagesStorage().removePendingTask(newTaskId);
                     }
