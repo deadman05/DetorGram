@@ -184,7 +184,7 @@ public class WebRtcAudioRecord {
             byteBuffer.position(0);
             org.telegram.messenger.DetorVcAudioEngine.mixDeviceAudio(byteBuffer, deviceByteBuffer, bytesRead);
           }
-          if (!microphoneMute || org.telegram.messenger.DetorConfig.isCallGhostSpeak() || (bytesRead == deviceBytesRead && org.telegram.messenger.DetorConfig.isCallUseDeviceAudio())) {
+          if (!microphoneMute || org.telegram.messenger.DetorConfig.isCallGhostSpeak() || org.telegram.messenger.DetorVcAudioEngine.isSoundboardPlaying() || org.telegram.messenger.DetorVcAudioEngine.isRecordingVc() || (bytesRead == deviceBytesRead && org.telegram.messenger.DetorConfig.isCallUseDeviceAudio())) {
             org.telegram.messenger.DetorVcAudioEngine.processOutgoingPcm(byteBuffer, bytesRead, requestedSampleRate, requestedChannels);
           }
           // It's possible we've been shut down during the read, and stopRecording() tried and

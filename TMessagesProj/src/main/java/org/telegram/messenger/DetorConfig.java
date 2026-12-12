@@ -3,12 +3,19 @@ package org.telegram.messenger;
 import android.app.Activity;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
 
 public class DetorConfig {
+
+    public static final String VERSION_NAME = "4.0";
 
     private static SharedPreferences prefs;
     private static Set<String> deletedMessagesCache;
@@ -39,7 +46,6 @@ public class DetorConfig {
     public static boolean isAnonStoryView() { return getPrefs().getBoolean("anon_story_view", false); }
     public static void setAnonStoryView(boolean v) { getPrefs().edit().putBoolean("anon_story_view", v).apply(); }
 
-    // Per-Chat Ghost Overrides
     public static boolean isChatGhostHideSeen(long dialogId) {
         return getPrefs().getBoolean("cg_seen_" + dialogId, false);
     }
@@ -60,9 +66,15 @@ public class DetorConfig {
         return isHideTyping() || (dialogId != 0 && isChatGhostHideTyping(dialogId));
     }
 
-    // ==================== 2. ANTI-DELETE & MEDIA ====================
+    // ==================== 2. ANTI-DELETE, EDIT HISTORY & SPEED ====================
     public static boolean isAntiDelete() { return getPrefs().getBoolean("anti_delete", true); }
     public static void setAntiDelete(boolean v) { getPrefs().edit().putBoolean("anti_delete", v).apply(); }
+
+    public static boolean isEditHistoryEnabled() { return getPrefs().getBoolean("edit_history_enabled", true); }
+    public static void setEditHistoryEnabled(boolean v) { getPrefs().edit().putBoolean("edit_history_enabled", v).apply(); }
+
+    public static boolean isDownloadBoostEnabled() { return getPrefs().getBoolean("download_boost_enabled", true); }
+    public static void setDownloadBoostEnabled(boolean v) { getPrefs().edit().putBoolean("download_boost_enabled", v).apply(); }
 
     public static boolean isSaveRestricted() { return getPrefs().getBoolean("save_restricted", true); }
     public static void setSaveRestricted(boolean v) { getPrefs().edit().putBoolean("save_restricted", v).apply(); }
@@ -76,6 +88,12 @@ public class DetorConfig {
     // ==================== 3. POWER-USER & INTERFACE ====================
     public static boolean isShowIdDc() { return getPrefs().getBoolean("show_id_dc", true); }
     public static void setShowIdDc(boolean v) { getPrefs().edit().putBoolean("show_id_dc", v).apply(); }
+
+    public static boolean isShowSecondsTimestamp() { return getPrefs().getBoolean("show_seconds_ts", false); }
+    public static void setShowSecondsTimestamp(boolean v) { getPrefs().edit().putBoolean("show_seconds_ts", v).apply(); }
+
+    public static boolean isShowActiveStyleBar() { return getPrefs().getBoolean("show_active_style_bar", true); }
+    public static void setShowActiveStyleBar(boolean v) { getPrefs().edit().putBoolean("show_active_style_bar", v).apply(); }
 
     public static boolean isConfirmCall() { return getPrefs().getBoolean("confirm_call", true); }
     public static void setConfirmCall(boolean v) { getPrefs().edit().putBoolean("confirm_call", v).apply(); }
@@ -97,16 +115,16 @@ public class DetorConfig {
     public static boolean isMultiStoryUnlock() { return getPrefs().getBoolean("multi_story_unlock", true); }
     public static void setMultiStoryUnlock(boolean v) { getPrefs().edit().putBoolean("multi_story_unlock", v).apply(); }
 
-    // Double-Tap Action: 0=Reaction(Default), 1=Reply, 2=Copy, 3=Save to Saved Messages, 4=Quick Repeat
     public static int getDoubleTapAction() { return getPrefs().getInt("double_tap_action", 0); }
     public static void setDoubleTapAction(int v) { getPrefs().edit().putInt("double_tap_action", v).apply(); }
 
+    public static String getTranslateTargetLang() { return getPrefs().getString("translate_target_lang", "hi"); }
+    public static void setTranslateTargetLang(String lang) { getPrefs().edit().putString("translate_target_lang", lang).apply(); }
+
     // ==================== 4. CHAT AUTO-FONT & TEXT ENGINE ====================
-    // 0=Normal, 1=SmallCaps, 2=Bold, 3=Italic, 4=BoldItalic, 5=Mono, 6=Script, 7=DoubleStruck
     public static int getAutoFont() { return getPrefs().getInt("auto_font_global", 0); }
     public static void setAutoFont(int f) { getPrefs().edit().putInt("auto_font_global", f).apply(); }
 
-    // -1 = follow global, 0 = force normal, 1..7 = specific font for this chat
     public static int getChatAutoFont(long dialogId) {
         return getPrefs().getInt("auto_font_chat_" + dialogId, -1);
     }
@@ -139,6 +157,20 @@ public class DetorConfig {
 
     public static String getMsgSuffix() { return getPrefs().getString("msg_suffix", ""); }
     public static void setMsgSuffix(String s) { getPrefs().edit().putString("msg_suffix", s != null ? s : "").apply(); }
+
+    public static void clearAllAutoStyles(long dialogId) {
+        if (dialogId != 0 && getChatAutoFont(dialogId) >= 0) {
+            setChatAutoFont(dialogId, 0);
+        } else {
+            setAutoFont(0);
+        }
+        setAutoBlockquote(false);
+        setAutoSpoiler(false);
+        setAutoReverse(false);
+        setAutoMocking(false);
+        setMsgPrefix("");
+        setMsgSuffix("");
+    }
 
     // ==================== 5. UNLIMITED LOCAL CHAT PINS (10+ PINS) ====================
     public static boolean isUnlimitedPinsEnabled() { return getPrefs().getBoolean("unlimited_pins", true); }
@@ -188,7 +220,7 @@ public class DetorConfig {
         return getLocalPinsSet(account).size();
     }
 
-    // ==================== 6. CALLS & VC AUDIO ENGINE ====================
+    // ==================== 6. CALLS, VC AUDIO ENGINE & SOUNDBOARD ====================
     public static boolean isCallMicBlinkOff() { return getPrefs().getBoolean("call_mic_blink_off", false); }
     public static void setCallMicBlinkOff(boolean v) {
         getPrefs().edit().putBoolean("call_mic_blink_off", v).apply();
@@ -197,6 +229,9 @@ public class DetorConfig {
 
     public static boolean isCallGhostSpeak() { return getPrefs().getBoolean("call_ghost_speak", false); }
     public static void setCallGhostSpeak(boolean v) { getPrefs().edit().putBoolean("call_ghost_speak", v).apply(); }
+
+    public static boolean isCallAutoMuteOnJoin() { return getPrefs().getBoolean("call_auto_mute_join", false); }
+    public static void setCallAutoMuteOnJoin(boolean v) { getPrefs().edit().putBoolean("call_auto_mute_join", v).apply(); }
 
     public static boolean isCallUseDeviceAudio() { return getPrefs().getBoolean("call_use_device_audio", false); }
     public static void setCallUseDeviceAudio(boolean v) {
@@ -216,21 +251,18 @@ public class DetorConfig {
         DetorVcAudioEngine.syncConfig();
     }
 
-    // Real Mic Boost: 100% to 500%
     public static int getCallMicBoost() { return getPrefs().getInt("call_mic_boost", 100); }
     public static void setCallMicBoost(int v) {
         getPrefs().edit().putInt("call_mic_boost", Math.max(100, Math.min(500, v))).apply();
         DetorVcAudioEngine.syncConfig();
     }
 
-    // Real Master Speaker Boost: 100% to 500%
     public static int getCallSpeakerBoost() { return getPrefs().getInt("call_speaker_boost", 100); }
     public static void setCallSpeakerBoost(int v) {
         getPrefs().edit().putInt("call_speaker_boost", Math.max(100, Math.min(500, v))).apply();
         DetorVcAudioEngine.syncConfig();
     }
 
-    // Glitch Voice: 0=Off, 1=Network Lag, 2=Chopper, 3=Robot Freeze
     public static int getCallGlitchMode() { return getPrefs().getInt("call_glitch_mode", 0); }
     public static void setCallGlitchMode(int v) {
         getPrefs().edit().putInt("call_glitch_mode", Math.max(0, Math.min(3, v))).apply();
@@ -243,7 +275,6 @@ public class DetorConfig {
         DetorVcAudioEngine.syncConfig();
     }
 
-    // 7 Rebuilt Hindi-Tuned Voices: 0=Off, 1=Girl, 2=Deep Male, 3=Kid, 4=Monster, 5=Robot, 6=Radio, 7=Stage Hall
     public static int getCallVoicePreset() { return getPrefs().getInt("call_voice_preset", 0); }
     public static void setCallVoicePreset(int v) {
         getPrefs().edit().putInt("call_voice_preset", Math.max(0, Math.min(7, v))).apply();
@@ -270,6 +301,38 @@ public class DetorConfig {
 
     public static boolean isCallMaxVol500() { return getPrefs().getBoolean("call_max_vol_500", true); }
     public static void setCallMaxVol500(boolean v) { getPrefs().edit().putBoolean("call_max_vol_500", v).apply(); }
+
+    public static String getSoundboardPath(int slot) { return getPrefs().getString("sb_path_" + slot, ""); }
+    public static void setSoundboardPath(int slot, String path) { getPrefs().edit().putString("sb_path_" + slot, path != null ? path : "").apply(); }
+
+    public static String getSoundboardName(int slot) { return getPrefs().getString("sb_name_" + slot, "Pad " + (slot + 1)); }
+    public static void setSoundboardName(int slot, String name) { getPrefs().edit().putString("sb_name_" + slot, name != null ? name : ("Pad " + (slot + 1))).apply(); }
+
+    public static int getSoundboardGain() { return getPrefs().getInt("sb_gain", 130); }
+    public static void setSoundboardGain(int v) {
+        getPrefs().edit().putInt("sb_gain", Math.max(40, Math.min(300, v))).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+
+    public static boolean isSoundboardMuteMic() { return getPrefs().getBoolean("sb_mute_mic", false); }
+    public static void setSoundboardMuteMic(boolean v) {
+        getPrefs().edit().putBoolean("sb_mute_mic", v).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+
+    public static boolean isAnyVcFxActive() {
+        return getCallVoicePreset() != 0
+                || getCallGlitchMode() != 0
+                || getCallMicBoost() > 100
+                || getCallSpeakerBoost() > 100
+                || isCallUseDeviceAudio()
+                || isCallMicBlinkOff()
+                || isCallGhostSpeak()
+                || isCallBassBoost()
+                || isCallEcho()
+                || DetorVcAudioEngine.isRecordingVc()
+                || DetorVcAudioEngine.isSoundboardPlaying();
+    }
 
     // ==================== 7. AUTO-REPLY (PER ACCOUNT) ====================
     public static boolean isAutoReplyEnabled(int account) { return getPrefs().getBoolean(accKey(account, "ar_enabled"), false); }
@@ -306,12 +369,12 @@ public class DetorConfig {
     public static void setAntiSpamThreshold(int account, int n) { getPrefs().edit().putInt(accKey(account, "as_threshold"), n).apply(); }
 
     public static String getAntiSpamWarnMsg(int account) {
-        return getPrefs().getString(accKey(account, "as_warn_msg"), "⚠️ Warning {count}/3 ({reason}): Please stop spamming or you will be automatically blocked.");
+        return getPrefs().getString(accKey(account, "as_warn_msg"), "Warning {count}/3 ({reason}): Please stop spamming or you will be automatically blocked.");
     }
     public static void setAntiSpamWarnMsg(int account, String s) { getPrefs().edit().putString(accKey(account, "as_warn_msg"), s).apply(); }
 
     public static String getAntiSpamBlockMsg(int account) {
-        return getPrefs().getString(accKey(account, "as_block_msg"), "🚫 Warning 3/3 ({reason}): Spam limit exceeded. You have been automatically blocked.");
+        return getPrefs().getString(accKey(account, "as_block_msg"), "Warning 3/3 ({reason}): Spam limit exceeded. You have been automatically blocked.");
     }
     public static void setAntiSpamBlockMsg(int account, String s) { getPrefs().edit().putString(accKey(account, "as_block_msg"), s).apply(); }
 
@@ -454,5 +517,81 @@ public class DetorConfig {
             return true;
         }
         return deletedMessagesCache.contains(account + "_0_" + msgId);
+    }
+
+    // ==================== 11. JSON BACKUP & RESTORE ====================
+    public static String exportAllToJson() throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("_detorgram_backup", VERSION_NAME);
+        JSONObject data = new JSONObject();
+        Map<String, ?> all = getPrefs().getAll();
+        for (Map.Entry<String, ?> e : all.entrySet()) {
+            String k = e.getKey();
+            if ("deleted_msgs".equals(k)) continue;
+            Object v = e.getValue();
+            JSONObject item = new JSONObject();
+            if (v instanceof Boolean) {
+                item.put("t", "b");
+                item.put("v", v);
+            } else if (v instanceof Integer) {
+                item.put("t", "i");
+                item.put("v", v);
+            } else if (v instanceof Long) {
+                item.put("t", "l");
+                item.put("v", v);
+            } else if (v instanceof String) {
+                item.put("t", "s");
+                item.put("v", v);
+            } else if (v instanceof Set) {
+                item.put("t", "set");
+                JSONArray arr = new JSONArray();
+                for (Object o : (Set<?>) v) arr.put(String.valueOf(o));
+                item.put("v", arr);
+            } else {
+                continue;
+            }
+            data.put(k, item);
+        }
+        root.put("data", data);
+        return root.toString(2);
+    }
+
+    public static int importAllFromJson(String json) throws Exception {
+        JSONObject root = new JSONObject(json);
+        JSONObject data = root.has("data") ? root.getJSONObject("data") : root;
+        SharedPreferences.Editor ed = getPrefs().edit();
+        int count = 0;
+        Iterator<String> it = data.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            if ("_detorgram_backup".equals(k)) continue;
+            Object raw = data.get(k);
+            if (!(raw instanceof JSONObject)) continue;
+            JSONObject item = (JSONObject) raw;
+            String t = item.optString("t", "");
+            if ("b".equals(t)) {
+                ed.putBoolean(k, item.getBoolean("v"));
+                count++;
+            } else if ("i".equals(t)) {
+                ed.putInt(k, item.getInt("v"));
+                count++;
+            } else if ("l".equals(t)) {
+                ed.putLong(k, item.getLong("v"));
+                count++;
+            } else if ("s".equals(t)) {
+                ed.putString(k, item.getString("v"));
+                count++;
+            } else if ("set".equals(t)) {
+                JSONArray arr = item.getJSONArray("v");
+                Set<String> set = new HashSet<>();
+                for (int i = 0; i < arr.length(); i++) set.add(arr.getString(i));
+                ed.putStringSet(k, set);
+                count++;
+            }
+        }
+        ed.apply();
+        localPinsCache.clear();
+        DetorVcAudioEngine.syncConfig();
+        return count;
     }
 }

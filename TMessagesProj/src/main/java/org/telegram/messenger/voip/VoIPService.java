@@ -838,6 +838,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (intent.hasExtra("mute_on_start")) {
 			muteOnStart = intent.getBooleanExtra("mute_on_start", false);
 		}
+		if (org.telegram.messenger.DetorConfig.isCallAutoMuteOnJoin() && (muteOnStart == null || !muteOnStart)) {
+			muteOnStart = true;
+		}
 		byte[]
 			joinConferenceCallBytes = intent.getByteArrayExtra("joinConferenceCall");
 		if (joinConferenceCallBytes != null) {

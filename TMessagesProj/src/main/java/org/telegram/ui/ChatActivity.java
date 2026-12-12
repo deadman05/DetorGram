@@ -32870,7 +32870,16 @@ public class ChatActivity extends BaseFragment implements
                         if (selectedObject == null || i >= options.size()) {
                             return;
                         }
-                        processSelectedOption(options.get(i));
+                        int detorOpt = options.get(i);
+                        if (detorOpt == DetorUiTools.OPTION_DETOR_EDIT_HISTORY) {
+                            DetorUiTools.showEditHistoryDialog(ChatActivity.this, currentAccount, dialog_id, selectedObject);
+                            return;
+                        }
+                        if (detorOpt == DetorUiTools.OPTION_DETOR_FREE_TRANSLATE) {
+                            DetorUiTools.showFreeTranslateDialog(ChatActivity.this, selectedObject);
+                            return;
+                        }
+                        processSelectedOption(detorOpt);
                     });
                     if (option == OPTION_TRANSLATE) {
                         final boolean translateEnabled = getMessagesController().getTranslateController().isContextTranslateEnabled();
@@ -46635,6 +46644,16 @@ public class ChatActivity extends BaseFragment implements
                     options.add(OPTION_TRANSLATE);
                     icons.add(R.drawable.msg_translate);
                 }
+                if (selectedObject != null && (!TextUtils.isEmpty(selectedObject.messageText) || !TextUtils.isEmpty(selectedObject.caption))) {
+                    items.add("Translate (Free)");
+                    options.add(DetorUiTools.OPTION_DETOR_FREE_TRANSLATE);
+                    icons.add(R.drawable.msg_translate);
+                }
+                if (selectedObject != null && org.telegram.messenger.DetorConfig.isEditHistoryEnabled() && (org.telegram.messenger.DetorToolsEngine.hasEditHistory(currentAccount, dialog_id, selectedObject.getId()) || (selectedObject.messageOwner != null && selectedObject.messageOwner.edit_date > 0))) {
+                    items.add("Edit History");
+                    options.add(DetorUiTools.OPTION_DETOR_EDIT_HISTORY);
+                    icons.add(R.drawable.msg_edit);
+                }
                 if (message.canEditMessage(currentChat) && message.type != MessageObject.TYPE_POLL || chatMode == MODE_WELCOME_MESSAGES) {
                     items.add(LocaleController.getString(R.string.Edit));
                     options.add(OPTION_EDIT);
@@ -46989,6 +47008,16 @@ public class ChatActivity extends BaseFragment implements
                     items.add(LocaleController.getString(R.string.TranslateMessage));
                     options.add(OPTION_TRANSLATE);
                     icons.add(R.drawable.msg_translate);
+                }
+                if (selectedObject != null && (!TextUtils.isEmpty(selectedObject.messageText) || !TextUtils.isEmpty(selectedObject.caption))) {
+                    items.add("Translate (Free)");
+                    options.add(DetorUiTools.OPTION_DETOR_FREE_TRANSLATE);
+                    icons.add(R.drawable.msg_translate);
+                }
+                if (selectedObject != null && org.telegram.messenger.DetorConfig.isEditHistoryEnabled() && (org.telegram.messenger.DetorToolsEngine.hasEditHistory(currentAccount, dialog_id, selectedObject.getId()) || (selectedObject.messageOwner != null && selectedObject.messageOwner.edit_date > 0))) {
+                    items.add("Edit History");
+                    options.add(DetorUiTools.OPTION_DETOR_EDIT_HISTORY);
+                    icons.add(R.drawable.msg_edit);
                 }
                 if (allowEdit || chatMode == MODE_WELCOME_MESSAGES) {
                     items.add(LocaleController.getString(R.string.Edit));
