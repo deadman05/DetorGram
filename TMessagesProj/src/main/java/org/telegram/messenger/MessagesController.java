@@ -1443,17 +1443,27 @@ public class MessagesController extends BaseController implements NotificationCe
             return -1;
         } else if (!(dialog1 instanceof TLRPC.TL_dialogFolder) && dialog2 instanceof TLRPC.TL_dialogFolder) {
             return 1;
-        } else if (!dialog1.pinned && dialog2.pinned) {
-            return 1;
-        } else if (dialog1.pinned && !dialog2.pinned) {
-            return -1;
-        } else if (dialog1.pinned) {
-            if (dialog1.pinnedNum < dialog2.pinnedNum) {
+        } else {
+            if (!dialog1.pinned && DetorConfig.isLocalPinned(currentAccount, dialog1.id)) {
+                dialog1.pinned = true;
+                dialog1.pinnedNum = DetorConfig.getLocalPinOrder(currentAccount, dialog1.id);
+            }
+            if (!dialog2.pinned && DetorConfig.isLocalPinned(currentAccount, dialog2.id)) {
+                dialog2.pinned = true;
+                dialog2.pinnedNum = DetorConfig.getLocalPinOrder(currentAccount, dialog2.id);
+            }
+            if (!dialog1.pinned && dialog2.pinned) {
                 return 1;
-            } else if (dialog1.pinnedNum > dialog2.pinnedNum) {
+            } else if (dialog1.pinned && !dialog2.pinned) {
                 return -1;
-            } else {
-                return 0;
+            } else if (dialog1.pinned) {
+                if (dialog1.pinnedNum < dialog2.pinnedNum) {
+                    return 1;
+                } else if (dialog1.pinnedNum > dialog2.pinnedNum) {
+                    return -1;
+                } else {
+                    return 0;
+                }
             }
         }
         MediaDataController mediaDataController = getMediaDataController();

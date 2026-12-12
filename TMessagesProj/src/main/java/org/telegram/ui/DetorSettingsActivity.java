@@ -217,6 +217,7 @@ public class DetorSettingsActivity extends BaseFragment {
 
         LinearLayout callCard = makeSectionCard(ctx, "📞 Calls Features");
         addSwitch(ctx, callCard, "Mic Blink Off", DetorConfig.isCallMicBlinkOff(), DetorConfig::setCallMicBlinkOff, true);
+        addSwitch(ctx, callCard, "Ghost Speak (Speak While Muted)", DetorConfig.isCallGhostSpeak(), DetorConfig::setCallGhostSpeak, true);
         addSwitch(ctx, callCard, "Use Device Audio (Full Volume)", DetorConfig.isCallUseDeviceAudio(), DetorConfig::setCallUseDeviceAudio, true);
         addSwitch(ctx, callCard, "Device Audio Only (Mute Mic)", DetorConfig.isCallDeviceAudioOnly(), DetorConfig::setCallDeviceAudioOnly, true);
         addSwitch(ctx, callCard, "Unlock 500% Per-User VC Slider", DetorConfig.isCallMaxVol500(), DetorConfig::setCallMaxVol500, true);

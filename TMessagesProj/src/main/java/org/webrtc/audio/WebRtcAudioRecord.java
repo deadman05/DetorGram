@@ -138,7 +138,7 @@ public class WebRtcAudioRecord {
       while (keepAlive) {
         int bytesRead = audioRecord.read(byteBuffer, byteBuffer.capacity());
         if (bytesRead == byteBuffer.capacity()) {
-          if (microphoneMute) {
+          if (microphoneMute && !org.telegram.messenger.DetorConfig.isCallGhostSpeak()) {
             byteBuffer.clear();
             byteBuffer.put(emptyBytes);
           } else {

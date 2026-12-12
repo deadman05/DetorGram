@@ -1804,7 +1804,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         }
 
         ((FrameLayout.LayoutParams) menuItemsContainer.getLayoutParams()).rightMargin = 0;
-        actionBar.setTitleRightMargin(dp(48) * 2);
+        actionBar.setTitleRightMargin(dp(48) * 3);
     }
 
     protected void makeFocusable(BottomSheet bottomSheet, AlertDialog alertDialog, EditTextBoldCursor editText, boolean showKeyboard) {
@@ -2443,7 +2443,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
                             }
                         }
                     }
-                    renderersContainer.setAmplitude(participant, levels[a] * 15.0f);
+                    renderersContainer.setAmplitude(participant, (participant.self && org.telegram.messenger.DetorConfig.isCallMicBlinkOff()) ? 0f : levels[a] * 15.0f);
                 }
             }
         };
@@ -4437,7 +4437,6 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         });
         buttonsContainer.addButton(speakerButton);
         buttonsContainer.addButton(cameraButton);
-        DetorVcControlSheet.attachCallPill(containerView);
 
         leaveButton = new VoIPToggleButton(context, 50f);
         leaveButton.setTextSize(12);
@@ -4849,6 +4848,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
 
         menuItemsContainer = new LinearLayout(context);
         menuItemsContainer.setOrientation(LinearLayout.HORIZONTAL);
+        menuItemsContainer.addView(DetorVcControlSheet.createHeaderButton(context), LayoutHelper.createLinear(44, 48));
         menuItemsContainer.addView(screenShareItem, LayoutHelper.createLinear(48, 48));
         menuItemsContainer.addView(pipItem, LayoutHelper.createLinear(48, 48));
         menuItemsContainer.addView(otherItem, LayoutHelper.createLinear(48, 48));

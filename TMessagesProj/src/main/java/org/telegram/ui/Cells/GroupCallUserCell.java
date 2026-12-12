@@ -572,6 +572,12 @@ public class GroupCallUserCell extends FrameLayout implements Theme.Colorable {
     }
 
     public void setAmplitude(double value) {
+        if (participant != null && participant.self && org.telegram.messenger.DetorConfig.isCallMicBlinkOff()) {
+            isSpeaking = false;
+            avatarWavesDrawable.setAmplitude(0);
+            avatarWavesDrawable.setShowWaves(false, this);
+            return;
+        }
         if (value > 1.5f) {
             if (updateRunnableScheduled) {
                 AndroidUtilities.cancelRunOnUIThread(updateRunnable);
@@ -657,9 +663,13 @@ public class GroupCallUserCell extends FrameLayout implements Theme.Colorable {
         } else {
             hasVoice = participant.hasVoice;
         }
+        if (participant != null && participant.self && org.telegram.messenger.DetorConfig.isCallMicBlinkOff()) {
+            hasVoice = false;
+            isSpeaking = false;
+        }
         if (!internal) {
             long diff = SystemClock.uptimeMillis() - participant.lastSpeakTime;
-            boolean newSpeaking = diff < 500;
+            boolean newSpeaking = !(participant != null && participant.self && org.telegram.messenger.DetorConfig.isCallMicBlinkOff()) && diff < 500;
 
             if (!isSpeaking || !newSpeaking || hasVoice) {
                 isSpeaking = newSpeaking;

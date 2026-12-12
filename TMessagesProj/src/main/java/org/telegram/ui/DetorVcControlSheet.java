@@ -28,6 +28,32 @@ public class DetorVcControlSheet {
 
     private static final int PILL_TAG = 0x44455456;
 
+    public static View createHeaderButton(final Context ctx) {
+        FrameLayout wrap = new FrameLayout(ctx);
+        wrap.setClickable(true);
+        wrap.setFocusable(true);
+        wrap.setContentDescription("DetorGram Voice FX");
+
+        TextView badge = new TextView(ctx);
+        badge.setText("⚡");
+        badge.setTextColor(Color.WHITE);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF2FB8FF, 0xFF6C3BFF, 0xFFA83BFF}
+        );
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setStroke(AndroidUtilities.dp(1.2f), 0x88FFFFFF);
+        badge.setBackground(bg);
+        ScaleStateListAnimator.apply(badge);
+
+        wrap.addView(badge, LayoutHelper.createFrame(30, 30, Gravity.CENTER));
+        wrap.setOnClickListener(v -> show(ctx));
+        return wrap;
+    }
+
     public static void attachCallPill(final ViewGroup parent) {
         if (parent == null) return;
         Context ctx = parent.getContext();
@@ -221,6 +247,15 @@ public class DetorVcControlSheet {
         addDarkToggle(ctx, callCard, "Mic Blink Off", "Bolte waqt mic wave/blink band rakhe",
                 DetorConfig.isCallMicBlinkOff(), v -> {
                     DetorConfig.setCallMicBlinkOff(v);
+                    rebuildSheet(ctx, root, sheet);
+                });
+        addDarkToggle(ctx, callCard, "Ghost Speak (Mute Par Bhi Bolein)", "Self-mute hone par bhi mic live rakhe",
+                DetorConfig.isCallGhostSpeak(), v -> {
+                    DetorConfig.setCallGhostSpeak(v);
+                    try {
+                        VoIPService vs = VoIPService.getSharedInstance();
+                        if (vs != null) vs.detorSyncGhostSpeak();
+                    } catch (Throwable ignored) {}
                     rebuildSheet(ctx, root, sheet);
                 });
         addDarkToggle(ctx, callCard, "Use Device Audio (Full Vol)", "Screen-share active hone par full internal audio stream kare",

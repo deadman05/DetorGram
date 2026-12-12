@@ -96,6 +96,7 @@ public class DetorVcAudioEngine {
             deviceAudioGain = DetorConfig.getCallDeviceAudioGain() / 100.0f;
             bassBoost = DetorConfig.isCallBassBoost();
             echoEnabled = DetorConfig.isCallEcho();
+            try { org.telegram.messenger.voip.NativeInstance.setDetorMicBlinkOff(DetorConfig.isCallMicBlinkOff()); } catch (Throwable ignored) {}
             initialized = true;
         } catch (Throwable ignored) {
         }

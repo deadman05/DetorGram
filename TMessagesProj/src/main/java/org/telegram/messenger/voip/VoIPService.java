@@ -579,7 +579,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					send = true;
 				}
 			}
-			if (send) {
+			if (send && !(mute && org.telegram.messenger.DetorConfig.isCallGhostSpeak())) {
 				editCallMember(UserConfig.getInstance(currentAccount).getCurrentUser(), mute, null, null, null, null);
 				Utilities.globalQueue.postRunnable(updateNotificationRunnable = () -> {
 					if (updateNotificationRunnable == null) {
@@ -592,12 +592,21 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 		unmutedByHold = !micMute && hold;
 		if (convertingVoip != null) {
-			convertingVoip.setMuteMicrophone(mute);
+			convertingVoip.setMuteMicrophone(mute && !org.telegram.messenger.DetorConfig.isCallGhostSpeak());
 		} else if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
-			tgVoip[CAPTURE_DEVICE_CAMERA].setMuteMicrophone(mute);
+			tgVoip[CAPTURE_DEVICE_CAMERA].setMuteMicrophone(mute && !org.telegram.messenger.DetorConfig.isCallGhostSpeak());
 		}
 		for (StateListener l : stateListeners) {
 			l.onAudioSettingsChanged();
+		}
+	}
+
+	public void detorSyncGhostSpeak() {
+		boolean effectiveMute = micMute && !org.telegram.messenger.DetorConfig.isCallGhostSpeak();
+		if (convertingVoip != null) {
+			convertingVoip.setMuteMicrophone(effectiveMute);
+		} else if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
+			tgVoip[CAPTURE_DEVICE_CAMERA].setMuteMicrophone(effectiveMute);
 		}
 	}
 

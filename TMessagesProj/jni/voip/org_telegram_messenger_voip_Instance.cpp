@@ -1406,3 +1406,11 @@ Java_org_telegram_messenger_voip_NativeInstance_getAllVersions(JNIEnv* env, jcla
     }
     return result;
 }
+
+extern "C" __attribute__((visibility("default"))) volatile int g_detor_mic_blink_off;
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_org_telegram_messenger_voip_NativeInstance_setDetorMicBlinkOff(JNIEnv *env, jclass clazz, jboolean enabled) {
+    g_detor_mic_blink_off = enabled ? 1 : 0;
+}

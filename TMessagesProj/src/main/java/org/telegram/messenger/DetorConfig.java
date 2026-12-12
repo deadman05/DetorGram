@@ -190,7 +190,13 @@ public class DetorConfig {
 
     // ==================== 6. CALLS & VC AUDIO ENGINE ====================
     public static boolean isCallMicBlinkOff() { return getPrefs().getBoolean("call_mic_blink_off", false); }
-    public static void setCallMicBlinkOff(boolean v) { getPrefs().edit().putBoolean("call_mic_blink_off", v).apply(); }
+    public static void setCallMicBlinkOff(boolean v) {
+        getPrefs().edit().putBoolean("call_mic_blink_off", v).apply();
+        try { org.telegram.messenger.voip.NativeInstance.setDetorMicBlinkOff(v); } catch (Throwable ignored) {}
+    }
+
+    public static boolean isCallGhostSpeak() { return getPrefs().getBoolean("call_ghost_speak", false); }
+    public static void setCallGhostSpeak(boolean v) { getPrefs().edit().putBoolean("call_ghost_speak", v).apply(); }
 
     public static boolean isCallUseDeviceAudio() { return getPrefs().getBoolean("call_use_device_audio", false); }
     public static void setCallUseDeviceAudio(boolean v) {

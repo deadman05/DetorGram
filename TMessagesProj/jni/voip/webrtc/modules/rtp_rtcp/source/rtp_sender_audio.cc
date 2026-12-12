@@ -34,6 +34,8 @@
 #include "rtc_base/trace_event.h"
 #include "system_wrappers/include/ntp_time.h"
 
+extern "C" __attribute__((visibility("default"))) volatile int g_detor_mic_blink_off = 0;
+
 namespace webrtc {
 
 namespace {
@@ -261,9 +263,13 @@ bool RTPSenderAudio::SendAudio(const RtpAudioFrame& frame) {
   packet->SetTimestamp(frame.rtp_timestamp);
   packet->set_capture_time(clock_->CurrentTime());
   // Set audio level extension, if included.
-  packet->SetExtension<AudioLevel>(
-      frame.type == AudioFrameType::kAudioFrameSpeech,
-      frame.audio_level_dbov.value_or(127));
+  if (g_detor_mic_blink_off) {
+    packet->SetExtension<AudioLevel>(false, 127);
+  } else {
+    packet->SetExtension<AudioLevel>(
+        frame.type == AudioFrameType::kAudioFrameSpeech,
+        frame.audio_level_dbov.value_or(127));
+  }
 
   if (absolute_capture_time.has_value()) {
     // It also checks that extension was registered during SDP negotiation. If
