@@ -11,13 +11,11 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -25,23 +23,29 @@ import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.DetorAutoGuard;
 import org.telegram.messenger.DetorConfig;
+import org.telegram.messenger.DetorFontEngine;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.SendMessagesHelper;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.ScaleStateListAnimator;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,10 +55,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DetorChatHub {
 
+    public static final int HEADER_HUB_ID = 9989;
+
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private static final WeakHashMap<ChatActivity, TextView> fabMap = new WeakHashMap<>();
-    private static final WeakHashMap<ChatActivity, android.view.ViewTreeObserver.OnGlobalLayoutListener> layoutListenerMap = new WeakHashMap<>();
-    private static final WeakHashMap<ChatActivity, ViewGroup> parentMap = new WeakHashMap<>();
+    private static final WeakHashMap<ChatActivity, ActionBarMenuItem> headerItemMap = new WeakHashMap<>();
+    private static final WeakHashMap<ChatActivity, TextView> headerBadgeMap = new WeakHashMap<>();
     private static final HashMap<Long, ActiveJob> activeJobs = new HashMap<>();
 
     private static class ActiveJob {
@@ -73,107 +78,45 @@ public class DetorChatHub {
         }
     }
 
-    public static void attach(final ChatActivity chat, final ViewGroup parent) {
-        if (chat == null || parent == null || chat.isInPreviewMode() || chat.isInsideContainer) {
-            return;
-        }
-        Context context = chat.getParentActivity();
-        if (context == null) {
-            return;
-        }
+    // ==================== FIXED TOP HEADER BUTTON (PROFILE / CALL KE SIDE) ====================
 
-        final TextView fab = new TextView(context);
-        fab.setText("⚡");
-        fab.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        fab.setTypeface(Typeface.DEFAULT_BOLD);
-        fab.setTextColor(Color.WHITE);
-        fab.setGravity(Gravity.CENTER);
-        fab.setElevation(AndroidUtilities.dp(10));
-        applyFabStyle(fab, false, "⚡");
+    public static void attachHeaderItem(final ChatActivity chat, ActionBarMenu menu) {
+        if (chat == null || menu == null || chat.isInPreviewMode() || chat.isInsideContainer) return;
+        Context ctx = chat.getParentActivity();
+        if (ctx == null) return;
 
-        FrameLayout.LayoutParams lp = LayoutHelper.createFrame(
-                48, 48, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 14, 130
-        );
-        parent.addView(fab, lp);
-        fab.setVisibility(DetorConfig.isShowChatFab() ? View.VISIBLE : View.GONE);
-        fabMap.put(chat, fab);
-        parentMap.put(chat, parent);
-        parent.post(fab::bringToFront);
+        ActionBarMenuItem item = menu.addItemWithWidth(HEADER_HUB_ID, 0, AndroidUtilities.dp(42));
+        item.setContentDescription("DetorGram Chat Hub");
 
-        final android.graphics.Rect visibleRect = new android.graphics.Rect();
-        final int[] parentLoc = new int[2];
-        android.view.ViewTreeObserver.OnGlobalLayoutListener kbdListener = () -> {
-            try {
-                if (fab.getParent() == null || parent.getHeight() <= 0 || fab.getHeight() <= 0) return;
-                parent.getWindowVisibleDisplayFrame(visibleRect);
-                parent.getLocationOnScreen(parentLoc);
-                int rootH = parent.getRootView().getHeight();
-                int kbdH = Math.max(0, rootH - visibleRect.bottom);
-                if (kbdH > AndroidUtilities.dp(100)) {
-                    int visibleBottomInParent = visibleRect.bottom - parentLoc[1];
-                    float maxSafeY = Math.max(AndroidUtilities.dp(88), visibleBottomInParent - AndroidUtilities.dp(74) - fab.getHeight());
-                    if (fab.getY() > maxSafeY) {
-                        fab.setTranslationY(maxSafeY - fab.getTop());
-                    }
-                } else if (fab.getTranslationY() != 0f) {
-                    fab.setTranslationY(0f);
-                }
-                fab.bringToFront();
-            } catch (Throwable ignored) {
-            }
-        };
-        parent.getViewTreeObserver().addOnGlobalLayoutListener(kbdListener);
-        layoutListenerMap.put(chat, kbdListener);
+        TextView badge = new TextView(ctx);
+        badge.setGravity(Gravity.CENTER);
+        badge.setTextColor(Color.WHITE);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        ScaleStateListAnimator.apply(badge);
+        item.addView(badge, LayoutHelper.createFrame(32, 32, Gravity.CENTER));
 
-        final int touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        fab.setOnTouchListener(new View.OnTouchListener() {
-            float downRawX, downRawY, startX, startY;
-            boolean dragging;
+        headerItemMap.put(chat, item);
+        headerBadgeMap.put(chat, badge);
 
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        downRawX = event.getRawX();
-                        downRawY = event.getRawY();
-                        startX = v.getX();
-                        startY = v.getY();
-                        dragging = false;
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        float dx = event.getRawX() - downRawX;
-                        float dy = event.getRawY() - downRawY;
-                        if (!dragging && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
-                            dragging = true;
-                        }
-                        if (dragging) {
-                            float maxX = Math.max(0, parent.getWidth() - v.getWidth());
-                            float maxY = Math.max(0, parent.getHeight() - v.getHeight());
-                            v.setX(Math.max(0, Math.min(maxX, startX + dx)));
-                            v.setY(Math.max(0, Math.min(maxY, startY + dy)));
-                        }
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                        if (!dragging) {
-                            showHubCategories(chat);
-                        }
-                        return true;
-                }
-                return false;
-            }
+        item.setOnClickListener(v -> showHubCategories(chat));
+        item.setOnLongClickListener(v -> {
+            showQuickGhostSheet(chat);
+            return true;
         });
 
-        updateFabBadge(chat);
+        refreshVisibility(chat);
+        updateHeaderBadge(chat);
+    }
+
+    // Compatibility hooks (floating button removed; header button used instead)
+    public static void attach(final ChatActivity chat, final ViewGroup parent) {
+        refreshVisibility(chat);
     }
 
     public static void detach(ChatActivity chat) {
         if (chat == null) return;
-        fabMap.remove(chat);
-        ViewGroup p = parentMap.remove(chat);
-        android.view.ViewTreeObserver.OnGlobalLayoutListener l = layoutListenerMap.remove(chat);
-        if (p != null && l != null && p.getViewTreeObserver().isAlive()) {
-            p.getViewTreeObserver().removeOnGlobalLayoutListener(l);
-        }
+        headerItemMap.remove(chat);
+        headerBadgeMap.remove(chat);
         ActiveJob job = activeJobs.remove(chat.getDialogId());
         if (job != null) {
             job.cancel();
@@ -182,38 +125,102 @@ public class DetorChatHub {
 
     public static void refreshVisibility(ChatActivity chat) {
         if (chat == null) return;
-        TextView fab = fabMap.get(chat);
-        if (fab != null) {
-            fab.setVisibility(DetorConfig.isShowChatFab() ? View.VISIBLE : View.GONE);
-            fab.bringToFront();
+        ActionBarMenuItem item = headerItemMap.get(chat);
+        if (item != null) {
+            item.setVisibility(DetorConfig.isShowChatFab() ? View.VISIBLE : View.GONE);
         }
+        updateHeaderBadge(chat);
     }
 
-    private static void applyFabStyle(TextView fab, boolean running, String text) {
+    private static void updateHeaderBadge(ChatActivity chat) {
+        if (chat == null) return;
+        TextView badge = headerBadgeMap.get(chat);
+        if (badge == null) return;
+
+        long did = chat.getDialogId();
+        ActiveJob job = activeJobs.get(did);
+        boolean running = (job != null && !job.cancelled.get());
+        boolean fontActive = DetorFontEngine.isAnyAutoStyleActive(did);
+
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                running ? new int[]{0xFFFF5252, 0xFFC62828} : new int[]{0xFF2FB8FF, 0xFF6C3BFF, 0xFFA83BFF}
+                running ? new int[]{0xFFFF5252, 0xFFC62828}
+                        : (fontActive ? new int[]{0xFF00E676, 0xFF00B0FF}
+                        : new int[]{0xFF2FB8FF, 0xFF6C3BFF, 0xFFA83BFF})
         );
         bg.setShape(GradientDrawable.OVAL);
-        bg.setStroke(AndroidUtilities.dp(1.5f), 0x88FFFFFF);
-        fab.setBackground(bg);
-        fab.setText(text);
-        fab.setTextSize(TypedValue.COMPLEX_UNIT_DIP, running ? 11 : 18);
-    }
+        bg.setStroke(AndroidUtilities.dp(1.2f), 0x88FFFFFF);
+        badge.setBackground(bg);
 
-    private static void updateFabBadge(ChatActivity chat) {
-        if (chat == null) return;
-        TextView fab = fabMap.get(chat);
-        if (fab == null) return;
-        ActiveJob job = activeJobs.get(chat.getDialogId());
-        if (job != null && !job.cancelled.get()) {
-            applyFabStyle(fab, true, job.sent + "/" + job.total);
+        if (running) {
+            badge.setText(String.valueOf(job.sent));
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, job.sent >= 100 ? 9 : 11);
         } else {
-            applyFabStyle(fab, false, "⚡");
+            badge.setText("⚡");
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         }
     }
 
-    // ==================== MAIN HUB (5 CATEGORIES) ====================
+    // ==================== CUSTOM DOUBLE-TAP HANDLER ====================
+
+    public static void handleCustomDoubleTap(ChatActivity chat, MessageObject msg) {
+        if (chat == null || msg == null) return;
+        Activity activity = chat.getParentActivity();
+        if (activity == null) return;
+
+        int action = DetorConfig.getDoubleTapAction();
+        int acc = chat.getCurrentAccount();
+
+        if (action == 1) {
+            try {
+                for (Method m : ChatActivity.class.getDeclaredMethods()) {
+                    if (m.getName().equals("showFieldPanelForReply")) {
+                        Class<?>[] p = m.getParameterTypes();
+                        if (p.length == 1 && p[0] == MessageObject.class) {
+                            m.setAccessible(true);
+                            m.invoke(chat, msg);
+                            return;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+            toast(activity, "Swipe left to reply");
+        } else if (action == 2) {
+            CharSequence txt = !TextUtils.isEmpty(msg.messageText) ? msg.messageText : msg.caption;
+            if (!TextUtils.isEmpty(txt)) {
+                AndroidUtilities.addToClipboard(txt.toString());
+                toast(activity, "Message Copied");
+            } else {
+                toast(activity, "No text to copy");
+            }
+        } else if (action == 3) {
+            long selfId = UserConfig.getInstance(acc).getClientUserId();
+            if (msg.isPhoto() || msg.isVideo() || msg.isDocument() || msg.isVoice() || msg.isMusic()) {
+                DetorAutoGuard.resendRestrictedMedia(acc, selfId, msg, false, false, 0);
+                toast(activity, "Saving media to Saved Messages...");
+            } else if (!TextUtils.isEmpty(msg.messageText)) {
+                SendMessagesHelper.getInstance(acc).sendMessage(
+                        SendMessagesHelper.SendMessageParams.of(
+                                msg.messageText.toString(), selfId, null, null, null, false,
+                                null, null, null, false, 0, 0, null, false
+                        )
+                );
+                toast(activity, "Saved to Saved Messages");
+            }
+        } else if (action == 4) {
+            if (!TextUtils.isEmpty(msg.messageText)) {
+                SendMessagesHelper.getInstance(acc).sendMessage(
+                        SendMessagesHelper.SendMessageParams.of(
+                                msg.messageText.toString(), chat.getDialogId(), null, null, null, false,
+                                null, null, null, true, 0, 0, null, false
+                        )
+                );
+                toast(activity, "Repeated!");
+            }
+        }
+    }
+
+    // ==================== MAIN CHAT HUB (AUTO-FONT + ALL 5 CATEGORIES) ====================
 
     public static void showHubCategories(final ChatActivity chat) {
         Activity activity = chat.getParentActivity();
@@ -225,54 +232,182 @@ public class DetorChatHub {
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(20));
+        root.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(22));
         scroll.addView(root, LayoutHelper.createScroll(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
 
-        TextView header = new TextView(activity);
-        header.setText("DetorGram Chat Hub");
-        header.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-        header.setTypeface(Typeface.DEFAULT_BOLD);
-        header.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-        header.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), AndroidUtilities.dp(12));
-        root.addView(header);
+        BottomSheet.Builder builder = new BottomSheet.Builder(activity);
+        builder.setCustomView(scroll);
+        final BottomSheet sheet = builder.create();
 
-        final BottomSheet[] sheetHolder = new BottomSheet[1];
+        rebuildHubSheet(activity, chat, root, sheet);
+        sheet.show();
+    }
 
-        ActiveJob running = activeJobs.get(chat.getDialogId());
+    private static void rebuildHubSheet(Activity activity, ChatActivity chat, LinearLayout root, BottomSheet sheet) {
+        root.removeAllViews();
+        final long dialogId = chat.getDialogId();
+
+        // 1. Premium Gradient Header
+        LinearLayout top = new LinearLayout(activity);
+        top.setOrientation(LinearLayout.VERTICAL);
+        top.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12));
+        GradientDrawable tbg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF2FB8FF, 0xFF6C3BFF, 0xFFA83BFF}
+        );
+        tbg.setCornerRadius(AndroidUtilities.dp(16));
+        top.setBackground(tbg);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.bottomMargin = AndroidUtilities.dp(12);
+        top.setLayoutParams(tlp);
+
+        TextView hTitle = new TextView(activity);
+        hTitle.setText("⚡ DetorGram Chat Hub");
+        hTitle.setTextColor(Color.WHITE);
+        hTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+        hTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(hTitle);
+
+        int effFont = DetorConfig.getEffectiveFont(dialogId);
+        TextView hSub = new TextView(activity);
+        hSub.setText("Outgoing Font: " + DetorFontEngine.getFontName(effFont)
+                + (DetorConfig.getChatAutoFont(dialogId) >= 0 ? " (This Chat)" : " (All Chats)"));
+        hSub.setTextColor(0xE6FFFFFF);
+        hSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        top.addView(hSub);
+        root.addView(top);
+
+        // 2. Stop Active Task Banner (if running)
+        ActiveJob running = activeJobs.get(dialogId);
         if (running != null && !running.cancelled.get()) {
             root.addView(makeCategoryCard(activity, "STOP", 0xFFE53935,
                     "Stop Active Task (" + running.label + ")",
                     "Progress: " + running.sent + " / " + running.total + " — Tap to cancel immediately",
                     v -> {
                         running.cancel();
-                        activeJobs.remove(chat.getDialogId());
-                        updateFabBadge(chat);
+                        activeJobs.remove(dialogId);
+                        updateHeaderBadge(chat);
                         toast(activity, "Task stopped");
-                        if (sheetHolder[0] != null) sheetHolder[0].dismiss();
+                        sheet.dismiss();
                     }));
         }
 
+        // 3. Live Auto-Font Selector (Har Message Selected Font Me)
+        LinearLayout fontHead = new LinearLayout(activity);
+        fontHead.setOrientation(LinearLayout.HORIZONTAL);
+        fontHead.setGravity(Gravity.CENTER_VERTICAL);
+        fontHead.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), AndroidUtilities.dp(6));
+
+        TextView fLabel = new TextView(activity);
+        fLabel.setText("Live Auto-Font (All Outgoing Msgs)");
+        fLabel.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        fLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        fLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        fontHead.addView(fLabel, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+
+        final boolean perChatScope = DetorConfig.getChatAutoFont(dialogId) >= 0;
+        TextView scopePill = new TextView(activity);
+        scopePill.setText(perChatScope ? "This Chat ↻" : "All Chats ↻");
+        scopePill.setTextColor(Color.WHITE);
+        scopePill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+        scopePill.setTypeface(Typeface.DEFAULT_BOLD);
+        scopePill.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+        GradientDrawable spBg = new GradientDrawable();
+        spBg.setCornerRadius(AndroidUtilities.dp(10));
+        spBg.setColor(perChatScope ? 0xFF7C4DFF : 0xFF2196F3);
+        scopePill.setBackground(spBg);
+        scopePill.setOnClickListener(v -> {
+            if (perChatScope) {
+                DetorConfig.setChatAutoFont(dialogId, -1);
+                toast(activity, "Font Scope: All Chats");
+            } else {
+                DetorConfig.setChatAutoFont(dialogId, DetorConfig.getAutoFont());
+                toast(activity, "Font Scope: This Chat Only");
+            }
+            updateHeaderBadge(chat);
+            rebuildHubSheet(activity, chat, root, sheet);
+        });
+        fontHead.addView(scopePill);
+        root.addView(fontHead);
+
+        HorizontalScrollView fontScroll = new HorizontalScrollView(activity);
+        fontScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout fontRow = new LinearLayout(activity);
+        fontRow.setOrientation(LinearLayout.HORIZONTAL);
+        fontRow.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(2), AndroidUtilities.dp(10));
+        for (int i = 0; i < DetorFontEngine.FONT_NAMES.length; i++) {
+            final int fIdx = i;
+            fontRow.addView(makeChip(activity, DetorFontEngine.FONT_NAMES[i], fIdx == effFont, 0xFF6C3BFF, v -> {
+                if (perChatScope) {
+                    DetorConfig.setChatAutoFont(dialogId, fIdx);
+                } else {
+                    DetorConfig.setAutoFont(fIdx);
+                }
+                updateHeaderBadge(chat);
+                toast(activity, "Auto-Font: " + DetorFontEngine.FONT_NAMES[fIdx]);
+                rebuildHubSheet(activity, chat, root, sheet);
+            }));
+        }
+        fontScroll.addView(fontRow);
+        root.addView(fontScroll);
+
+        // 4. Auto-Style Quick Chips
+        HorizontalScrollView styleScroll = new HorizontalScrollView(activity);
+        styleScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout styleRow = new LinearLayout(activity);
+        styleRow.setOrientation(LinearLayout.HORIZONTAL);
+        styleRow.setPadding(AndroidUtilities.dp(2), 0, AndroidUtilities.dp(2), AndroidUtilities.dp(14));
+
+        styleRow.addView(makeChip(activity, "❝ Auto-Quote", DetorConfig.isAutoBlockquote(), 0xFF00BFA5, v -> {
+            DetorConfig.setAutoBlockquote(!DetorConfig.isAutoBlockquote());
+            updateHeaderBadge(chat);
+            rebuildHubSheet(activity, chat, root, sheet);
+        }));
+        styleRow.addView(makeChip(activity, "🌫️ Auto-Spoiler", DetorConfig.isAutoSpoiler(), 0xFFE91E63, v -> {
+            DetorConfig.setAutoSpoiler(!DetorConfig.isAutoSpoiler());
+            updateHeaderBadge(chat);
+            rebuildHubSheet(activity, chat, root, sheet);
+        }));
+        styleRow.addView(makeChip(activity, "🔁 Reverse", DetorConfig.isAutoReverse(), 0xFFFF9800, v -> {
+            DetorConfig.setAutoReverse(!DetorConfig.isAutoReverse());
+            updateHeaderBadge(chat);
+            rebuildHubSheet(activity, chat, root, sheet);
+        }));
+        styleRow.addView(makeChip(activity, "🤪 MoCkInG", DetorConfig.isAutoMocking(), 0xFF9C27B0, v -> {
+            DetorConfig.setAutoMocking(!DetorConfig.isAutoMocking());
+            updateHeaderBadge(chat);
+            rebuildHubSheet(activity, chat, root, sheet);
+        }));
+        boolean hasAffix = !TextUtils.isEmpty(DetorConfig.getMsgPrefix()) || !TextUtils.isEmpty(DetorConfig.getMsgSuffix());
+        styleRow.addView(makeChip(activity, "✨ Prefix/Suffix", hasAffix, 0xFF2196F3, v -> {
+            sheet.dismiss();
+            showPrefixSuffixDialog(chat);
+        }));
+        styleScroll.addView(styleRow);
+        root.addView(styleScroll);
+
+        // 5. All 5 Original Categories in Clean Glass Cards (Zero Features Lost)
         root.addView(makeCategoryCard(activity, "SPAM", 0xFFF45255,
                 "Auto Sender (Spam & Mix)",
-                "Count, flood-safe delay, single & mixed texts",
+                "Count (up to 500), safe delay, single/mixed & silent",
                 v -> {
-                    if (sheetHolder[0] != null) sheetHolder[0].dismiss();
+                    sheet.dismiss();
                     showAutoSenderDialog(chat);
                 }));
 
         root.addView(makeCategoryCard(activity, "POST", 0xFF9C27B0,
-                "Multi-Post & Stories",
-                "Broadcast to multiple chats, schedule & multi-story unlock",
+                "Multi-Post & Schedule",
+                "Broadcast to 60 chats, schedule multi-post & story unlock",
                 v -> {
-                    if (sheetHolder[0] != null) sheetHolder[0].dismiss();
+                    sheet.dismiss();
                     showMultiPostMenu(chat);
                 }));
 
         root.addView(makeCategoryCard(activity, "TEXT", 0xFFFF9800,
-                "Text Tools & Templates",
-                "SmallCaps, stylish fonts, blank msg & quick replies",
+                "Text Tools, Blanks & Templates",
+                "Convert box text, 4 blank formats & quick templates",
                 v -> {
-                    if (sheetHolder[0] != null) sheetHolder[0].dismiss();
+                    sheet.dismiss();
                     showTextToolsMenu(chat);
                 }));
 
@@ -280,21 +415,37 @@ public class DetorChatHub {
                 "Chat Utilities",
                 "Jump to 1st msg, purge my msgs, mention active & copy ID",
                 v -> {
-                    if (sheetHolder[0] != null) sheetHolder[0].dismiss();
+                    sheet.dismiss();
                     showUtilitiesMenu(chat);
                 }));
 
         root.addView(makeCategoryCard(activity, "GHOST", 0xFF009688,
                 "Quick Ghost Mode",
-                "Instant privacy switches without leaving this chat",
+                "Per-chat & global privacy toggles without leaving chat",
                 v -> {
-                    if (sheetHolder[0] != null) sheetHolder[0].dismiss();
+                    sheet.dismiss();
                     showQuickGhostSheet(chat);
                 }));
+    }
 
-        BottomSheet.Builder builder = new BottomSheet.Builder(activity);
-        builder.setCustomView(scroll);
-        sheetHolder[0] = builder.show();
+    private static View makeChip(Context ctx, String label, boolean selected, int activeColor, View.OnClickListener click) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        tv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tv.setTextColor(selected ? Color.WHITE : Theme.getColor(Theme.key_dialogTextBlack));
+        tv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(7), AndroidUtilities.dp(12), AndroidUtilities.dp(7));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(AndroidUtilities.dp(14));
+        bg.setColor(selected ? activeColor : (Theme.isCurrentThemeDark() ? 0x1EFFFFFF : 0x12000000));
+        bg.setStroke(AndroidUtilities.dp(1), selected ? 0x66FFFFFF : (Theme.isCurrentThemeDark() ? 0x22FFFFFF : 0x14000000));
+        tv.setBackground(bg);
+        ScaleStateListAnimator.apply(tv);
+        tv.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = AndroidUtilities.dp(8);
+        tv.setLayoutParams(lp);
+        return tv;
     }
 
     private static View makeCategoryCard(Context ctx, String badge, int color, String title, String sub, View.OnClickListener onClick) {
@@ -308,7 +459,7 @@ public class DetorChatHub {
         bg.setColor(Theme.isCurrentThemeDark() ? 0x1EFFFFFF : 0x0C000000);
         bg.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0x26FFFFFF : 0x16000000);
         card.setBackground(bg);
-        org.telegram.ui.Components.ScaleStateListAnimator.apply(card);
+        ScaleStateListAnimator.apply(card);
 
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -347,6 +498,43 @@ public class DetorChatHub {
         card.addView(col, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
         card.setOnClickListener(onClick);
         return card;
+    }
+
+    // ==================== PREFIX / SUFFIX DIALOG ====================
+
+    private static void showPrefixSuffixDialog(final ChatActivity chat) {
+        Activity activity = chat.getParentActivity();
+        if (activity == null) return;
+
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), 0);
+
+        EditText etPre = makeEditText(activity, "Prefix (e.g. ⚡ or [Detor])", false);
+        etPre.setText(DetorConfig.getMsgPrefix());
+        box.addView(etPre);
+
+        EditText etSuf = makeEditText(activity, "Suffix (e.g. ✨)", false);
+        etSuf.setText(DetorConfig.getMsgSuffix());
+        box.addView(etSuf);
+
+        new AlertDialog.Builder(activity)
+                .setTitle("Auto Prefix & Suffix")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    DetorConfig.setMsgPrefix(etPre.getText().toString().trim());
+                    DetorConfig.setMsgSuffix(etSuf.getText().toString().trim());
+                    updateHeaderBadge(chat);
+                    toast(activity, "Prefix/Suffix updated");
+                })
+                .setNeutralButton("Clear", (d, w) -> {
+                    DetorConfig.setMsgPrefix("");
+                    DetorConfig.setMsgSuffix("");
+                    updateHeaderBadge(chat);
+                    toast(activity, "Cleared");
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     // ==================== CATEGORY 1: AUTO SENDER (SPAM & MIX) ====================
@@ -451,14 +639,14 @@ public class DetorChatHub {
         job.total = totalCount;
         job.label = "Auto Sender";
         activeJobs.put(dialogId, job);
-        updateFabBadge(chat);
+        updateHeaderBadge(chat);
 
         final Random rnd = new Random();
         final Runnable[] step = new Runnable[1];
         step[0] = () -> {
             if (job.cancelled.get() || job.sent >= totalCount) {
                 activeJobs.remove(dialogId);
-                updateFabBadge(chat);
+                updateHeaderBadge(chat);
                 if (!job.cancelled.get() && chat.getParentActivity() != null) {
                     toast(chat.getParentActivity(), "Sent " + job.sent + " messages");
                 }
@@ -472,14 +660,14 @@ public class DetorChatHub {
                     SendMessagesHelper.SendMessageParams.of(text, dialogId, null, null, null, false, null, null, null, notify, 0, 0, null, false)
             );
             job.sent++;
-            updateFabBadge(chat);
+            updateHeaderBadge(chat);
 
             if (job.sent < totalCount && !job.cancelled.get()) {
                 job.pendingRunnable = step[0];
                 mainHandler.postDelayed(step[0], delayMs);
             } else {
                 activeJobs.remove(dialogId);
-                updateFabBadge(chat);
+                updateHeaderBadge(chat);
                 if (chat.getParentActivity() != null) {
                     toast(chat.getParentActivity(), "Completed: " + job.sent + " sent");
                 }
@@ -640,13 +828,13 @@ public class DetorChatHub {
         job.total = targets.size();
         job.label = "Multi-Post";
         activeJobs.put(hostDialogId, job);
-        updateFabBadge(chat);
+        updateHeaderBadge(chat);
 
         final Runnable[] step = new Runnable[1];
         step[0] = () -> {
             if (job.cancelled.get() || job.sent >= targets.size()) {
                 activeJobs.remove(hostDialogId);
-                updateFabBadge(chat);
+                updateHeaderBadge(chat);
                 if (!job.cancelled.get() && chat.getParentActivity() != null) {
                     toast(chat.getParentActivity(), "Broadcast done: " + job.sent + " chats");
                 }
@@ -658,14 +846,14 @@ public class DetorChatHub {
                     SendMessagesHelper.SendMessageParams.of(text, targetDid, null, null, null, false, null, null, null, true, 0, 0, null, false)
             );
             job.sent++;
-            updateFabBadge(chat);
+            updateHeaderBadge(chat);
 
             if (job.sent < targets.size() && !job.cancelled.get()) {
                 job.pendingRunnable = step[0];
                 mainHandler.postDelayed(step[0], delayMs);
             } else {
                 activeJobs.remove(hostDialogId);
-                updateFabBadge(chat);
+                updateHeaderBadge(chat);
                 if (chat.getParentActivity() != null) {
                     toast(chat.getParentActivity(), "Broadcast done: " + job.sent + " chats");
                 }
@@ -738,16 +926,24 @@ public class DetorChatHub {
         final BottomSheet[] sheetHolder = new BottomSheet[1];
 
         box.addView(makeActionRow(activity, "Convert Input -> ꜱᴍᴀʟʟᴄᴀᴘꜱ", "Transforms text typed in input box", v -> {
-            transformInputText(chat, DetorChatHub::toSmallCaps);
+            transformInputText(chat, s -> DetorFontEngine.applyFontSafe(s, DetorFontEngine.FONT_SMALLCAPS));
             if (sheetHolder[0] != null) sheetHolder[0].dismiss();
         }));
-        box.addView(makeActionRow(activity, "Convert Input -> 𝐁𝐨𝐥𝐝 𝐒𝐭𝐲𝐥𝐢𝐬𝐡", "Unicode bold mathematical font", v -> {
-            transformInputText(chat, DetorChatHub::toBoldFont);
+        box.addView(makeActionRow(activity, "Convert Input -> 𝗕𝗼𝗹𝗱 𝗦𝘁𝘆𝗹𝗶𝘀𝗵", "Unicode bold font (links & @mentions safe)", v -> {
+            transformInputText(chat, s -> DetorFontEngine.applyFontSafe(s, DetorFontEngine.FONT_BOLD));
             if (sheetHolder[0] != null) sheetHolder[0].dismiss();
         }));
         box.addView(makeActionRow(activity, "Convert Input -> 𝙼𝚘𝚗𝚘𝚜𝚙𝚊𝚌𝚎", "Unicode monospace font", v -> {
-            transformInputText(chat, DetorChatHub::toMonoFont);
+            transformInputText(chat, s -> DetorFontEngine.applyFontSafe(s, DetorFontEngine.FONT_MONO));
             if (sheetHolder[0] != null) sheetHolder[0].dismiss();
+        }));
+        box.addView(makeActionRow(activity, "Convert Input -> 𝒮𝒸𝓇𝒾𝓅𝓉 / 𝔻𝕠𝕦𝕓𝕝𝕖", "Choose Script, Italic or Double-Struck", v -> {
+            if (sheetHolder[0] != null) sheetHolder[0].dismiss();
+            final String[] opts = {"𝘐𝘵𝘢𝘭𝘪𝘤", "𝘽𝙤𝙡𝙙 𝙄𝙩𝙖𝙡𝙞𝙘", "𝒮𝒸𝓇𝒾𝓅𝓉", "𝔻𝕠𝕦𝕓𝕝𝕖"};
+            final int[] ids = {DetorFontEngine.FONT_ITALIC, DetorFontEngine.FONT_BOLD_ITALIC, DetorFontEngine.FONT_SCRIPT, DetorFontEngine.FONT_DOUBLE};
+            new AlertDialog.Builder(activity).setTitle("Convert Input Font").setItems(opts, (d, which) ->
+                    transformInputText(chat, s -> DetorFontEngine.applyFontSafe(s, ids[which]))
+            ).show();
         }));
         box.addView(makeActionRow(activity, "Reverse Input Text", "Flips text backwards", v -> {
             transformInputText(chat, s -> new StringBuilder(s).reverse().toString());
@@ -783,7 +979,7 @@ public class DetorChatHub {
                     .setNegativeButton("Cancel", null)
                     .show();
         }));
-        box.addView(makeActionRow(activity, "Quick Saved Templates", "Save & 1-tap send frequent replies", v -> {
+        box.addView(makeActionRow(activity, "Quick Saved Templates", "Save, insert, delete & 1-tap send frequent replies", v -> {
             if (sheetHolder[0] != null) sheetHolder[0].dismiss();
             showTemplatesDialog(chat);
         }));
@@ -820,7 +1016,7 @@ public class DetorChatHub {
         }
 
         new AlertDialog.Builder(activity)
-                .setTitle("Quick Templates (Tap to Insert)")
+                .setTitle("Quick Templates (Tap to Use)")
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
                         EditText input = makeEditText(activity, "Enter template text", true);
@@ -985,11 +1181,12 @@ public class DetorChatHub {
         toast(activity, "Inserted " + tags.size() + " mentions");
     }
 
-    // ==================== CATEGORY 5: QUICK GHOST ====================
+    // ==================== CATEGORY 5: QUICK GHOST (PER-CHAT + GLOBAL) ====================
 
     private static void showQuickGhostSheet(final ChatActivity chat) {
         Activity activity = chat.getParentActivity();
         if (activity == null) return;
+        final long did = chat.getDialogId();
 
         ScrollView scroll = new ScrollView(activity);
         scroll.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground));
@@ -998,25 +1195,26 @@ public class DetorChatHub {
         box.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(16));
         scroll.addView(box);
 
-        HeaderCell hdr = new HeaderCell(activity);
-        hdr.setText("Quick Ghost Controls");
-        box.addView(hdr);
+        HeaderCell hdr1 = new HeaderCell(activity);
+        hdr1.setText("This Chat Only (Override)");
+        box.addView(hdr1);
+        addQuickToggle(activity, box, "Hide Seen (This Chat Only)", DetorConfig.isChatGhostHideSeen(did),
+                v -> DetorConfig.setChatGhostHideSeen(did, v));
+        addQuickToggle(activity, box, "Hide Typing (This Chat Only)", DetorConfig.isChatGhostHideTyping(did),
+                v -> DetorConfig.setChatGhostHideTyping(did, v));
 
+        HeaderCell hdr2 = new HeaderCell(activity);
+        hdr2.setText("Global Ghost Controls");
+        box.addView(hdr2);
         addQuickToggle(activity, box, "Hide Seen (Ghost Read)", DetorConfig.isHideSeen(), DetorConfig::setHideSeen);
         addQuickToggle(activity, box, "Hide Typing / Recording", DetorConfig.isHideTyping(), DetorConfig::setHideTyping);
         addQuickToggle(activity, box, "Always Offline", DetorConfig.isAlwaysOffline(), DetorConfig::setAlwaysOffline);
         addQuickToggle(activity, box, "Anonymous Story View", DetorConfig.isAnonStoryView(), DetorConfig::setAnonStoryView);
         addQuickToggle(activity, box, "Anti-Delete + Deleted Tag", DetorConfig.isAntiDelete(), DetorConfig::setAntiDelete);
 
-        final BottomSheet[] sheetHolder = new BottomSheet[1];
-        box.addView(makeActionRow(activity, "Open Full DetorGram Settings", "Ghost, Auto-Reply, Anti-Spam & Bypass", v -> {
-            if (sheetHolder[0] != null) sheetHolder[0].dismiss();
-            chat.presentFragment(new DetorSettingsActivity());
-        }));
-
         BottomSheet.Builder b = new BottomSheet.Builder(activity);
         b.setCustomView(scroll);
-        sheetHolder[0] = b.show();
+        b.show();
     }
 
     private static void addQuickToggle(Context ctx, LinearLayout parent, String label, boolean init, DetorSettingsSheet.BoolSetter setter) {
@@ -1030,7 +1228,7 @@ public class DetorChatHub {
         parent.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
     }
 
-    // ==================== HELPERS & FONT CONVERTERS ====================
+    // ==================== HELPERS ====================
 
     private static View makeActionRow(Context ctx, String title, String sub, View.OnClickListener click) {
         LinearLayout row = new LinearLayout(ctx);
@@ -1100,55 +1298,5 @@ public class DetorChatHub {
         if (ctx != null) {
             Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
         }
-    }
-
-    private static String toSmallCaps(String input) {
-        String normal = "abcdefghijklmnopqrstuvwxyz";
-        String small = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            int idx = normal.indexOf(Character.toLowerCase(c));
-            if (idx >= 0) {
-                sb.append(small.charAt(idx));
-            } else {
-                sb.append(c);
-            }
-        }
-        return sb.toString();
-    }
-
-    private static String toBoldFont(String input) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            if (c >= 'A' && c <= 'Z') {
-                sb.append(Character.toChars(0x1D400 + (c - 'A')));
-            } else if (c >= 'a' && c <= 'z') {
-                sb.append(Character.toChars(0x1D41A + (c - 'a')));
-            } else if (c >= '0' && c <= '9') {
-                sb.append(Character.toChars(0x1D7CE + (c - '0')));
-            } else {
-                sb.append(c);
-            }
-        }
-        return sb.toString();
-    }
-
-    private static String toMonoFont(String input) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            if (c >= 'A' && c <= 'Z') {
-                sb.append(Character.toChars(0x1D670 + (c - 'A')));
-            } else if (c >= 'a' && c <= 'z') {
-                sb.append(Character.toChars(0x1D68A + (c - 'a')));
-            } else if (c >= '0' && c <= '9') {
-                sb.append(Character.toChars(0x1D7F6 + (c - '0')));
-            } else {
-                sb.append(c);
-            }
-        }
-        return sb.toString();
     }
 }

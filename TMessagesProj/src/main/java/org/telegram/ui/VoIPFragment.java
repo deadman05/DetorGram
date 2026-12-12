@@ -432,6 +432,7 @@ public class VoIPFragment implements
         wm.addView(windowView, layoutParams);
         View view = fragment.createView(activity);
         windowView.addView(view);
+        DetorVcControlSheet.attachCallPill(windowView);
 
         if (transitionFromPip) {
             fragment.enterTransitionProgress = 0f;
@@ -587,7 +588,7 @@ public class VoIPFragment implements
         } else if (id == NotificationCenter.closeInCallActivity) {
             windowView.finish();
         } else if (id == NotificationCenter.webRtcSpeakerAmplitudeEvent) {
-            callingUserPhotoViewMini.setAmplitude((float) args[0] * 15.0f);
+            callingUserPhotoViewMini.setAmplitude(org.telegram.messenger.DetorConfig.isCallMicBlinkOff() ? 0f : (float) args[0] * 15.0f);
         } else if (id == NotificationCenter.nearEarEvent) {
             isNearEar = (boolean) args[0];
             if (isNearEar) {

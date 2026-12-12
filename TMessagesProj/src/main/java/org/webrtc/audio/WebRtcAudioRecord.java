@@ -141,6 +141,8 @@ public class WebRtcAudioRecord {
           if (microphoneMute) {
             byteBuffer.clear();
             byteBuffer.put(emptyBytes);
+          } else {
+            org.telegram.messenger.DetorVcAudioEngine.processOutgoingPcm(byteBuffer, bytesRead, audioRecord.getSampleRate(), audioRecord.getChannelCount());
           }
           // It's possible we've been shut down during the read, and stopRecording() tried and
           // failed to join this thread. To be a bit safer, try to avoid calling any native methods
@@ -270,6 +272,7 @@ public class WebRtcAudioRecord {
   @CalledByNative
   private boolean enableBuiltInNS(boolean enable) {
     Logging.d(TAG, "enableBuiltInNS(" + enable + ")");
+    if (org.telegram.messenger.DetorConfig.isCallRawAudio()) return effects.setNS(false);
     return effects.setNS(enable);
   }
 

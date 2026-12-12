@@ -5548,6 +5548,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
 
         updateStoriesVisibility(false);
+        DetorSplashOverlay.showIfColdStart(getParentActivity());
 
         updateFloatingButtonVisibility(false);
 

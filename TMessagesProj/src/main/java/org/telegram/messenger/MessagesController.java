@@ -2292,8 +2292,13 @@ public class MessagesController extends BaseController implements NotificationCe
                             }
                             getTranslateController().checkDialogMessage(key);
                         } else {
-                            currentDialog.pinned = newDialog.pinned;
-                            currentDialog.pinnedNum = newDialog.pinnedNum;
+                            if (DetorConfig.isLocalPinned(currentAccount, key)) {
+                                currentDialog.pinned = true;
+                                currentDialog.pinnedNum = DetorConfig.getLocalPinOrder(currentAccount, key);
+                            } else {
+                                currentDialog.pinned = newDialog.pinned;
+                                currentDialog.pinnedNum = newDialog.pinnedNum;
+                            }
                             ArrayList<MessageObject> oldMsgs = dialogMessage.get(key);
                             boolean oldMsgsDeleted = false;
                             for (int i = 0; oldMsgs != null && i < oldMsgs.size(); ++i) {
@@ -10304,6 +10309,18 @@ public class MessagesController extends BaseController implements NotificationCe
                 req.channel.access_hash = peer.access_hash;
                 req.max_id = max_id_delete > 0 ? max_id_delete : Integer.MAX_VALUE;
                 getConnectionsManager().sendRequest(req, (response, error) -> {
+                    if (error != null && pin && DetorConfig.isUnlimitedPinsEnabled()) {
+                        DetorConfig.setLocalPin(currentAccount, dialogId, true);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            TLRPC.Dialog ld = dialogs_dict.get(dialogId);
+                            if (ld != null) {
+                                ld.pinned = true;
+                                ld.pinnedNum = DetorConfig.getLocalPinOrder(currentAccount, dialogId);
+                                sortDialogs(null);
+                                getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
+                            }
+                        });
+                    }
                     if (newTaskId != 0) {
                         getMessagesStorage().removePendingTask(newTaskId);
                     }
@@ -17335,6 +17352,9 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public boolean pinDialog(long dialogId, boolean pin, TLRPC.InputPeer peer, long taskId) {
         TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+        if (!pin && DetorConfig.isLocalPinned(currentAccount, dialogId)) {
+            DetorConfig.setLocalPin(currentAccount, dialogId, false);
+        }
         if (dialog == null || dialog.pinned == pin) {
             return dialog != null;
         }

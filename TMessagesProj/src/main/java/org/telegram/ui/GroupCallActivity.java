@@ -800,7 +800,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
             super(context);
             setWillNotDraw(false);
             currentParticipant = participant;
-            currentProgress = ChatObject.getParticipantVolume(participant) / 20000.0f;
+            currentProgress = ChatObject.getParticipantVolume(participant) / (org.telegram.messenger.DetorConfig.isCallMaxVol500() ? 50000.0f : 20000.0f);
             colorChangeProgress = 1.0f;
 
             setPadding(dp(12), 0, dp(12), 0);
@@ -937,7 +937,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
                 return;
             }
             currentProgress = progress;
-            currentParticipant.volume = (int) (progress * 20000);
+            currentParticipant.volume = (int) (progress * (org.telegram.messenger.DetorConfig.isCallMaxVol500() ? 50000 : 20000));
             currentParticipant.volume_by_admin = false;
             currentParticipant.flags |= 128;
             double vol = ChatObject.getParticipantVolume(currentParticipant) / 100.0;
@@ -959,7 +959,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
                     dismissAvatarPreview(true);
                     processSelectedOption(currentParticipant, id, canManageCall() ? 0 : 5);
                 } else {
-                    VoIPService.getSharedInstance().editCallMember(object, null, null, currentParticipant.volume, null, null);
+                    VoIPService.getSharedInstance().editCallMember(object, null, null, Math.min(currentParticipant.volume, 20000), null, null);
                 }
             }
             Integer newTag = currentProgress == 0 ? 1 : null;
@@ -1455,6 +1455,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
     }
 
     private void setMicAmplitude(float amplitude) {
+        if (org.telegram.messenger.DetorConfig.isCallMicBlinkOff()) amplitude = 0f;
         if (VoIPService.getSharedInstance() == null || VoIPService.getSharedInstance().isMicMute()) {
             amplitude = 0f;
         }
@@ -4436,6 +4437,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         });
         buttonsContainer.addButton(speakerButton);
         buttonsContainer.addButton(cameraButton);
+        DetorVcControlSheet.attachCallPill(containerView);
 
         leaveButton = new VoIPToggleButton(context, 50f);
         leaveButton.setTextSize(12);

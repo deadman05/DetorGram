@@ -4514,6 +4514,14 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (richMessage != null && DialogObject.isEncryptedDialog(peer)) {
             return;
         }
+        if (message != null && !message.isEmpty() && org.telegram.messenger.DetorFontEngine.isAnyAutoStyleActive(peer)) {
+            message = org.telegram.messenger.DetorFontEngine.applyOutgoingText(peer, message);
+            entities = org.telegram.messenger.DetorFontEngine.applyOutgoingEntities(message, entities);
+        }
+        if (caption != null && !caption.isEmpty() && org.telegram.messenger.DetorFontEngine.isAnyAutoStyleActive(peer)) {
+            caption = org.telegram.messenger.DetorFontEngine.applyOutgoingText(peer, caption);
+            entities = org.telegram.messenger.DetorFontEngine.applyOutgoingEntities(caption, entities);
+        }
         if (message == null && caption == null && richMessage == null) {
             caption = "";
         }

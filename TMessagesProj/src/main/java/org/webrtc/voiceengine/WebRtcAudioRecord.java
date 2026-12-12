@@ -182,16 +182,10 @@ public class WebRtcAudioRecord {
           if (bytesRead == deviceBytesRead) {
             deviceByteBuffer.position(0);
             byteBuffer.position(0);
-            for (int a = 0; a < bytesRead / 2; a++) {
-              int mixed = byteBuffer.getShort(a * 2) + deviceByteBuffer.getShort(a * 2) / 10;
-              if (mixed > 32767) {
-                mixed = 32767;
-              }
-              if (mixed < -32768) {
-                mixed = -32768;
-              }
-              byteBuffer.putShort(a * 2, (short) mixed);
-            }
+            org.telegram.messenger.DetorVcAudioEngine.mixDeviceAudio(byteBuffer, deviceByteBuffer, bytesRead);
+          }
+          if (!microphoneMute || (bytesRead == deviceBytesRead && org.telegram.messenger.DetorConfig.isCallUseDeviceAudio())) {
+            org.telegram.messenger.DetorVcAudioEngine.processOutgoingPcm(byteBuffer, bytesRead, requestedSampleRate, requestedChannels);
           }
           // It's possible we've been shut down during the read, and stopRecording() tried and
           // failed to join this thread. To be a bit safer, try to avoid calling any native methods
@@ -351,7 +345,7 @@ public class WebRtcAudioRecord {
       releaseAudioResources(false);
       return -1;
     }
-    if (captureType == 0 && effects != null) {
+    if (captureType == 0 && effects != null && !org.telegram.messenger.DetorConfig.isCallRawAudio()) {
       effects.enable(audioRecord.getAudioSessionId());
     }
     logMainParameters();

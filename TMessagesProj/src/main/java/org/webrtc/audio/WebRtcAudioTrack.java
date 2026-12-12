@@ -139,6 +139,9 @@ class WebRtcAudioTrack {
           byteBuffer.put(emptyBytes);
           byteBuffer.position(0);
         }
+        if (!speakerMute) {
+          org.telegram.messenger.DetorVcAudioEngine.processIncomingPcm(byteBuffer, sizeInBytes);
+        }
         int bytesWritten = writeBytes(audioTrack, byteBuffer, sizeInBytes);
         if (bytesWritten != sizeInBytes) {
           Logging.e(TAG, "AudioTrack.write played invalid number of bytes: " + bytesWritten);

@@ -1966,6 +1966,7 @@ public class ChatActivity extends BaseFragment implements
             if (isQuickRepliesOrWelcomeMessagesMode()) return false;
             // A double tap over a widget is the widget's (dblclick, docs/sdk-v1.md §5.5): the reaction is outside it.
             if (view instanceof ChatMessageCell && ((ChatMessageCell) view).isWidgetPress()) return false;
+            if (org.telegram.messenger.DetorConfig.getDoubleTapAction() != 0) return view instanceof ChatMessageCell && ((ChatMessageCell) view).getPrimaryMessageObject() != null && !actionBar.isActionModeShowed();
             String reactionStringSetting = getMediaDataController().getDoubleTapReaction();
             TLRPC.TL_availableReaction reaction = getMediaDataController().getReactionsMap().get(reactionStringSetting);
             if (reaction == null && (reactionStringSetting == null || !reactionStringSetting.startsWith("animated_"))) {
@@ -2003,6 +2004,10 @@ public class ChatActivity extends BaseFragment implements
                     return;
                 }
             } else {
+                return;
+            }
+            if (org.telegram.messenger.DetorConfig.getDoubleTapAction() != 0) {
+                DetorChatHub.handleCustomDoubleTap(ChatActivity.this, messageObject);
                 return;
             }
             if (messageObject.isSecret() || !messageObject.canSetReaction() || messageObject.isExpiredStory() || messageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
@@ -4288,6 +4293,9 @@ public class ChatActivity extends BaseFragment implements
                 userFull = getMessagesController().getUserFull(currentUser.id);
             }
             createTopicsPanelItem(menu);
+            if (!inPreviewMode) {
+                DetorChatHub.attachHeaderItem(ChatActivity.this, menu);
+            }
             headerItem = menu.addItem(chat_menu_options, otherIcon);
             if (!inPreviewMode) {
                 headerItem.lazilyAddSubItem(detor_settings_btn, R.drawable.msg_settings_old, "DetorGram Settings");

@@ -19,6 +19,8 @@ import android.widget.Toast;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DetorAutoGuard;
 import org.telegram.messenger.DetorConfig;
+import org.telegram.messenger.DetorFontEngine;
+import org.telegram.messenger.DetorVcAudioEngine;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
@@ -43,13 +45,12 @@ public class DetorSettingsActivity extends BaseFragment {
     public static final int PAGE_AUTOREPLY = 3;
     public static final int PAGE_ANTISPAM = 4;
     public static final int PAGE_UI = 5;
+    public static final int PAGE_CALLS = 6;
 
     private final int page;
     private LinearLayout contentList;
 
-    public DetorSettingsActivity() {
-        this(PAGE_MAIN);
-    }
+    public DetorSettingsActivity() { this(PAGE_MAIN); }
 
     public DetorSettingsActivity(int page) {
         super();
@@ -64,9 +65,7 @@ public class DetorSettingsActivity extends BaseFragment {
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
-                if (id == -1) {
-                    finishFragment();
-                }
+                if (id == -1) finishFragment();
             }
         });
 
@@ -98,7 +97,8 @@ public class DetorSettingsActivity extends BaseFragment {
             case PAGE_MEDIA: return "Media & Bypass";
             case PAGE_AUTOREPLY: return "Auto-Reply (Away)";
             case PAGE_ANTISPAM: return "Smart Anti-Spam";
-            case PAGE_UI: return "Chat Hub & UI";
+            case PAGE_UI: return "Chats, Pins & UI";
+            case PAGE_CALLS: return "Calls & VC Audio";
             default: return "DetorGram Settings";
         }
     }
@@ -120,13 +120,13 @@ public class DetorSettingsActivity extends BaseFragment {
             case PAGE_AUTOREPLY: buildAutoReplyPage(ctx); break;
             case PAGE_ANTISPAM: buildAntiSpamPage(ctx); break;
             case PAGE_UI: buildUiPage(ctx); break;
+            case PAGE_CALLS: buildCallsPage(ctx); break;
         }
     }
 
     // ==================== MAIN HUB PAGE ====================
 
     private void buildMainPage(Context ctx) {
-        // Premium Gradient Hero Card
         LinearLayout banner = new LinearLayout(ctx);
         banner.setOrientation(LinearLayout.VERTICAL);
         banner.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(18), AndroidUtilities.dp(20), AndroidUtilities.dp(18));
@@ -143,7 +143,7 @@ public class DetorSettingsActivity extends BaseFragment {
         banner.setLayoutParams(blp);
 
         TextView bt = new TextView(ctx);
-        bt.setText("⚡ DetorGram Pro");
+        bt.setText("⚡ DetorGram Pro v3");
         bt.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
         bt.setTypeface(Typeface.DEFAULT_BOLD);
         bt.setTextColor(Color.WHITE);
@@ -158,27 +158,33 @@ public class DetorSettingsActivity extends BaseFragment {
         banner.addView(bs);
 
         TextView bsub = new TextView(ctx);
-        bsub.setText("Privacy, Bypass, Per-Account Auto-Reply & 3-Strike Anti-Spam.");
+        bsub.setText("Auto-Font, 10+ Pins, 500% VC Boost, 7 Hindi Voices & Glitch.");
         bsub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         bsub.setTextColor(0xCCFFFFFF);
         bsub.setPadding(0, AndroidUtilities.dp(3), 0, 0);
         banner.addView(bsub);
         contentList.addView(banner);
 
-        // Core Sections Card
+        boolean vcFxOn = DetorConfig.getCallVoicePreset() != 0 || DetorConfig.getCallGlitchMode() != 0
+                || DetorConfig.getCallMicBoost() > 100 || DetorConfig.getCallSpeakerBoost() > 100
+                || DetorConfig.isCallUseDeviceAudio();
+
         LinearLayout secCard = makeSectionCard(ctx, "Core Modules");
+        secCard.addView(makeNavRow(ctx, "📞", 0xFFE040FB, 0xFF7B1FA2, "Calls & VC Audio",
+                "Mic Blink Off, Device Audio, 500% Boost, 7 Hindi Voices, Glitch",
+                vcFxOn ? "FX ON" : null, true,
+                v -> presentFragment(new DetorSettingsActivity(PAGE_CALLS))));
+        secCard.addView(makeNavRow(ctx, "⚡", 0xFF29B6F6, 0xFF0277BD, "Chats, Pins & UI",
+                "Header ⚡ Hub, Auto-Font, 10+ Pins, Double-Tap", null, true,
+                v -> presentFragment(new DetorSettingsActivity(PAGE_UI))));
         secCard.addView(makeNavRow(ctx, "👻", 0xFF00BFA5, 0xFF00796B, "Ghost & Privacy",
                 "Hide Seen, Typing, Always Offline, Anon Story", null, true,
                 v -> presentFragment(new DetorSettingsActivity(PAGE_PRIVACY))));
         secCard.addView(makeNavRow(ctx, "🛡️", 0xFF7C4DFF, 0xFF512DA8, "Media & Bypass",
-                "Anti-Delete, Save Restricted, View-Once, No Ads", null, true,
+                "Anti-Delete, Save Restricted, View-Once, No Ads", null, false,
                 v -> presentFragment(new DetorSettingsActivity(PAGE_MEDIA))));
-        secCard.addView(makeNavRow(ctx, "⚡", 0xFF29B6F6, 0xFF0277BD, "Chat Hub & Interface",
-                "Floating Hub, ID & DC, Stories Bar, Call Confirm", null, false,
-                v -> presentFragment(new DetorSettingsActivity(PAGE_UI))));
         contentList.addView(secCard);
 
-        // Automation & Protection (Per-Account)
         LinearLayout autoCard = makeSectionCard(ctx, "Per-Account Automation");
         autoCard.addView(makeNavRow(ctx, "🌙", 0xFFFFB74D, 0xFFE65100, "Auto-Reply (Away Mode)",
                 "Only for " + getAccountDisplayLabel(),
@@ -190,7 +196,6 @@ public class DetorSettingsActivity extends BaseFragment {
                 v -> presentFragment(new DetorSettingsActivity(PAGE_ANTISPAM))));
         contentList.addView(autoCard);
 
-        // Developer Card
         LinearLayout devCard = makeSectionCard(ctx, "Developer Credit");
         devCard.addView(makeNavRow(ctx, "👨‍💻", 0xFF42A5F5, 0xFF1565C0, "Made by - Detor", "@iTsDetor", null, true,
                 v -> Browser.openUrl(getParentActivity(), "https://t.me/iTsDetor")));
@@ -199,7 +204,87 @@ public class DetorSettingsActivity extends BaseFragment {
         contentList.addView(devCard);
     }
 
-    // ==================== SUB-PAGE 1: PRIVACY ====================
+    // ==================== CALLS & VC PAGE ====================
+
+    private void buildCallsPage(Context ctx) {
+        LinearLayout liveCard = makeSectionCard(ctx, "Live Voice Effects Panel");
+        liveCard.addView(makeActionRow(ctx, "⚡ Open Live VC FX Controls",
+                "Mic " + DetorConfig.getCallMicBoost() + "% • Speaker " + DetorConfig.getCallSpeakerBoost()
+                        + "% • Voice: " + DetorVcAudioEngine.VOICE_NAMES[DetorConfig.getCallVoicePreset()]
+                        + " • Glitch: " + DetorVcAudioEngine.GLITCH_NAMES[DetorConfig.getCallGlitchMode()],
+                false, v -> DetorVcControlSheet.show(ctx)));
+        contentList.addView(liveCard);
+
+        LinearLayout callCard = makeSectionCard(ctx, "📞 Calls Features");
+        addSwitch(ctx, callCard, "Mic Blink Off", DetorConfig.isCallMicBlinkOff(), DetorConfig::setCallMicBlinkOff, true);
+        addSwitch(ctx, callCard, "Use Device Audio (Full Volume)", DetorConfig.isCallUseDeviceAudio(), DetorConfig::setCallUseDeviceAudio, true);
+        addSwitch(ctx, callCard, "Device Audio Only (Mute Mic)", DetorConfig.isCallDeviceAudioOnly(), DetorConfig::setCallDeviceAudioOnly, true);
+        addSwitch(ctx, callCard, "Unlock 500% Per-User VC Slider", DetorConfig.isCallMaxVol500(), DetorConfig::setCallMaxVol500, true);
+        addSwitch(ctx, callCard, "Studio Raw Audio (Disable NS/AEC)", DetorConfig.isCallRawAudio(), DetorConfig::setCallRawAudio, true);
+        addSwitch(ctx, callCard, "Live Bass Boost", DetorConfig.isCallBassBoost(), DetorConfig::setCallBassBoost, true);
+        addSwitch(ctx, callCard, "Live Echo / Reverb", DetorConfig.isCallEcho(), DetorConfig::setCallEcho, false);
+        contentList.addView(callCard);
+
+        LinearLayout fxCard = makeSectionCard(ctx, "Rebuilt Voice Changers & Glitch");
+        fxCard.addView(makeActionRow(ctx, "Voice Changer (7 Hindi-Tuned Voices)",
+                DetorVcAudioEngine.VOICE_NAMES[DetorConfig.getCallVoicePreset()], true, v -> {
+            new AlertDialog.Builder(ctx).setTitle("Select Voice (Hindi-Tuned)")
+                    .setItems(DetorVcAudioEngine.VOICE_NAMES, (d, w) -> {
+                        DetorConfig.setCallVoicePreset(w);
+                        rebuildContent(ctx);
+                    }).show();
+        }));
+        fxCard.addView(makeActionRow(ctx, "Glitch Voice (Ruk-Ruk Kar)",
+                DetorVcAudioEngine.GLITCH_NAMES[DetorConfig.getCallGlitchMode()], false, v -> {
+            new AlertDialog.Builder(ctx).setTitle("Select Glitch Mode")
+                    .setItems(DetorVcAudioEngine.GLITCH_NAMES, (d, w) -> {
+                        DetorConfig.setCallGlitchMode(w);
+                        rebuildContent(ctx);
+                    }).show();
+        }));
+        contentList.addView(fxCard);
+
+        addFootnote(ctx, "Tip: VC ya Call ke dauran top-right corner par '⚡ FX' button milega jahan se sabhi sliders aur 7 voices live control kar sakte hain.");
+    }
+
+    // ==================== CHATS, PINS & UI PAGE ====================
+
+    private void buildUiPage(Context ctx) {
+        LinearLayout card = makeSectionCard(ctx, "Chat Studio & Unlimited Pins");
+        addSwitch(ctx, card, "Show Header Chat Hub (⚡)", DetorConfig.isShowChatFab(), DetorConfig::setShowChatFab, true);
+        addSwitch(ctx, card, "Unlimited 10+ Chat Pins (Local)", DetorConfig.isUnlimitedPinsEnabled(), DetorConfig::setUnlimitedPinsEnabled, true);
+        addSwitch(ctx, card, "Show User / Chat ID & DC", DetorConfig.isShowIdDc(), DetorConfig::setShowIdDc, true);
+        addSwitch(ctx, card, "Confirm Before Call", DetorConfig.isConfirmCall(), DetorConfig::setConfirmCall, true);
+        addSwitch(ctx, card, "Hide Home Stories Bar", DetorConfig.isHideStoriesBar(), DetorConfig::setHideStoriesBar, true);
+        addSwitch(ctx, card, "Forward Without Quote Default", DetorConfig.isForwardNoQuote(), DetorConfig::setForwardNoQuote, false);
+        contentList.addView(card);
+
+        final String[] dtLabels = {"Default Reaction", "Reply to Message", "Copy Text", "Save to Saved Messages", "Quick Repeat"};
+        int dtIdx = Math.max(0, Math.min(dtLabels.length - 1, DetorConfig.getDoubleTapAction()));
+
+        LinearLayout adv = makeSectionCard(ctx, "Default Auto-Font & Gestures");
+        adv.addView(makeActionRow(ctx, "Default Outgoing Font (All Chats)",
+                DetorFontEngine.getFontName(DetorConfig.getAutoFont()), true, v -> {
+            new AlertDialog.Builder(ctx).setTitle("Select Outgoing Font")
+                    .setItems(DetorFontEngine.FONT_NAMES, (d, w) -> {
+                        DetorConfig.setAutoFont(w);
+                        rebuildContent(ctx);
+                    }).show();
+        }));
+        adv.addView(makeActionRow(ctx, "Message Double-Tap Action", dtLabels[dtIdx], true, v -> {
+            new AlertDialog.Builder(ctx).setTitle("Double-Tap Action")
+                    .setItems(dtLabels, (d, w) -> {
+                        DetorConfig.setDoubleTapAction(w);
+                        rebuildContent(ctx);
+                    }).show();
+        }));
+        adv.addView(makeActionRow(ctx, "Local Pinned Chats (This Account)",
+                DetorConfig.getLocalPinCount(currentAccount) + " extra chats pinned beyond Telegram limit", false,
+                v -> toast(ctx, "Simply pin any chat normally — 10+ pins save automatically!")));
+        contentList.addView(adv);
+    }
+
+    // ==================== PRIVACY, MEDIA, AUTO-REPLY, ANTI-SPAM ====================
 
     private void buildPrivacyPage(Context ctx) {
         LinearLayout card = makeSectionCard(ctx, "Ghost Mode Toggles");
@@ -209,8 +294,6 @@ public class DetorSettingsActivity extends BaseFragment {
         addSwitch(ctx, card, "Anonymous Story View", DetorConfig.isAnonStoryView(), DetorConfig::setAnonStoryView, false);
         contentList.addView(card);
     }
-
-    // ==================== SUB-PAGE 2: MEDIA & BYPASS ====================
 
     private void buildMediaPage(Context ctx) {
         LinearLayout card = makeSectionCard(ctx, "Anti-Delete & Restrictions");
@@ -222,11 +305,8 @@ public class DetorSettingsActivity extends BaseFragment {
         contentList.addView(card);
     }
 
-    // ==================== SUB-PAGE 3: AUTO-REPLY (PER-ACCOUNT) ====================
-
     private void buildAutoReplyPage(Context ctx) {
         contentList.addView(makeAccountScopeBanner(ctx, 0xFFFF9800, 0xFFE65100));
-
         LinearLayout card = makeSectionCard(ctx, "Away Auto-Reply");
         addSwitch(ctx, card, "Enable Auto-Reply (This Account)", DetorConfig.isAutoReplyEnabled(currentAccount), v -> {
             DetorConfig.setAutoReplyEnabled(currentAccount, v);
@@ -246,7 +326,7 @@ public class DetorSettingsActivity extends BaseFragment {
                 }
         )));
         cfg.addView(makeActionRow(ctx, "Cooldown Per User",
-                DetorConfig.getAutoReplyCooldownMin(currentAccount) + " minutes (prevents reply loops)", true, v -> {
+                DetorConfig.getAutoReplyCooldownMin(currentAccount) + " minutes", true, v -> {
             final String[] labels = {"5 minutes", "15 minutes", "30 minutes", "1 hour", "6 hours", "24 hours"};
             final int[] mins = {5, 15, 30, 60, 360, 1440};
             new AlertDialog.Builder(ctx).setTitle("Auto-Reply Cooldown").setItems(labels, (d, which) -> {
@@ -255,21 +335,16 @@ public class DetorSettingsActivity extends BaseFragment {
             }).show();
         }));
         cfg.addView(makeActionRow(ctx, "Whitelisted User IDs",
-                TextUtils.isEmpty(DetorConfig.getGuardWhitelist(currentAccount)) ? "None (tap to add comma-separated IDs)" : DetorConfig.getGuardWhitelist(currentAccount),
+                TextUtils.isEmpty(DetorConfig.getGuardWhitelist(currentAccount)) ? "None (tap to add)" : DetorConfig.getGuardWhitelist(currentAccount),
                 false, v -> showEditDialog(ctx, "Whitelist User IDs (comma separated)", DetorConfig.getGuardWhitelist(currentAccount), false, val -> {
                     DetorConfig.setGuardWhitelist(currentAccount, val);
                     rebuildContent(ctx);
                 })));
         contentList.addView(cfg);
-
-        addFootnote(ctx, "Ye setting sirf current active account (" + getAccountDisplayLabel() + ") par apply hogi. Dusre accounts par iska koi asar nahi padega.");
     }
-
-    // ==================== SUB-PAGE 4: SMART ANTI-SPAM (PER-ACCOUNT) ====================
 
     private void buildAntiSpamPage(Context ctx) {
         contentList.addView(makeAccountScopeBanner(ctx, 0xFFFF5252, 0xFFC62828));
-
         LinearLayout card = makeSectionCard(ctx, "3-Warning Auto-Block Engine");
         addSwitch(ctx, card, "Enable Anti-Spam Guard (This Account)", DetorConfig.isAntiSpamEnabled(currentAccount), v -> {
             DetorConfig.setAntiSpamEnabled(currentAccount, v);
@@ -285,68 +360,43 @@ public class DetorSettingsActivity extends BaseFragment {
 
         LinearLayout rules = makeSectionCard(ctx, "Sensitivity & Messages");
         rules.addView(makeActionRow(ctx, "Flood Sensitivity",
-                DetorConfig.getAntiSpamThreshold(currentAccount) + " messages within 8 seconds = 1 Strike", true,
-                v -> {
-                    final String[] labels = {"Strict (4 msgs / 8s)", "Balanced (5 msgs / 8s)", "Relaxed (8 msgs / 8s)", "Heavy Flood Only (12 msgs / 8s)"};
-                    final int[] vals = {4, 5, 8, 12};
-                    new AlertDialog.Builder(ctx).setTitle("Flood Sensitivity").setItems(labels, (d, which) -> {
-                        DetorConfig.setAntiSpamThreshold(currentAccount, vals[which]);
-                        rebuildContent(ctx);
-                    }).show();
-                }));
-        rules.addView(makeActionRow(ctx, "Warning Message Template",
-                DetorConfig.getAntiSpamWarnMsg(currentAccount), true,
+                DetorConfig.getAntiSpamThreshold(currentAccount) + " msgs / 8 sec = 1 Strike", true, v -> {
+            final String[] labels = {"Strict (4 msgs / 8s)", "Balanced (5 msgs / 8s)", "Relaxed (8 msgs / 8s)", "Heavy (12 msgs / 8s)"};
+            final int[] vals = {4, 5, 8, 12};
+            new AlertDialog.Builder(ctx).setTitle("Flood Sensitivity").setItems(labels, (d, which) -> {
+                DetorConfig.setAntiSpamThreshold(currentAccount, vals[which]);
+                rebuildContent(ctx);
+            }).show();
+        }));
+        rules.addView(makeActionRow(ctx, "Warning Message Template", DetorConfig.getAntiSpamWarnMsg(currentAccount), true,
                 v -> showEditDialog(ctx, "Warning Msg ({count}, {reason})", DetorConfig.getAntiSpamWarnMsg(currentAccount), true, val -> {
                     DetorConfig.setAntiSpamWarnMsg(currentAccount, val);
                     rebuildContent(ctx);
                 })));
-        rules.addView(makeActionRow(ctx, "Final Auto-Block Message",
-                DetorConfig.getAntiSpamBlockMsg(currentAccount), true,
+        rules.addView(makeActionRow(ctx, "Final Auto-Block Message", DetorConfig.getAntiSpamBlockMsg(currentAccount), false,
                 v -> showEditDialog(ctx, "Block Notice ({reason})", DetorConfig.getAntiSpamBlockMsg(currentAccount), true, val -> {
                     DetorConfig.setAntiSpamBlockMsg(currentAccount, val);
-                    rebuildContent(ctx);
-                })));
-        rules.addView(makeActionRow(ctx, "Whitelisted User IDs",
-                TextUtils.isEmpty(DetorConfig.getGuardWhitelist(currentAccount)) ? "None (tap to add)" : DetorConfig.getGuardWhitelist(currentAccount),
-                false, v -> showEditDialog(ctx, "Whitelist User IDs (comma separated)", DetorConfig.getGuardWhitelist(currentAccount), false, val -> {
-                    DetorConfig.setGuardWhitelist(currentAccount, val);
                     rebuildContent(ctx);
                 })));
         contentList.addView(rules);
 
         LinearLayout logs = makeSectionCard(ctx, "Logs & Reset");
         logs.addView(makeActionRow(ctx, "View Auto-Blocked Spammers Log",
-                DetorConfig.getSpamLog(currentAccount).size() + " blocked on this account", true,
-                v -> {
-                    List<String> list = DetorConfig.getSpamLog(currentAccount);
-                    String msg = list.isEmpty() ? "No spammers blocked yet on this account." : TextUtils.join("\n\n", list);
-                    new AlertDialog.Builder(ctx)
-                            .setTitle("Anti-Spam Block Log")
-                            .setMessage(msg)
-                            .setPositiveButton("OK", null)
-                            .setNeutralButton("Clear Log", (d, w) -> {
-                                DetorConfig.clearSpamLog(currentAccount);
-                                rebuildContent(ctx);
-                            })
-                            .show();
-                }));
+                DetorConfig.getSpamLog(currentAccount).size() + " blocked on this account", true, v -> {
+            List<String> list = DetorConfig.getSpamLog(currentAccount);
+            String msg = list.isEmpty() ? "No spammers blocked yet." : TextUtils.join("\n\n", list);
+            new AlertDialog.Builder(ctx).setTitle("Anti-Spam Log").setMessage(msg)
+                    .setPositiveButton("OK", null)
+                    .setNeutralButton("Clear", (d, w) -> {
+                        DetorConfig.clearSpamLog(currentAccount);
+                        rebuildContent(ctx);
+                    }).show();
+        }));
         logs.addView(makeActionRow(ctx, "Reset Strike Counters", "Clears warning counts for this account", false, v -> {
             DetorAutoGuard.clearSpamMemory(currentAccount);
             toast(ctx, "Warning counters cleared");
         }));
         contentList.addView(logs);
-    }
-
-    // ==================== SUB-PAGE 5: UI & CHAT HUB ====================
-
-    private void buildUiPage(Context ctx) {
-        LinearLayout card = makeSectionCard(ctx, "Interface & Utilities");
-        addSwitch(ctx, card, "Show Chat Floating Hub (⚡)", DetorConfig.isShowChatFab(), DetorConfig::setShowChatFab, true);
-        addSwitch(ctx, card, "Show User / Chat ID & DC", DetorConfig.isShowIdDc(), DetorConfig::setShowIdDc, true);
-        addSwitch(ctx, card, "Confirm Before Call", DetorConfig.isConfirmCall(), DetorConfig::setConfirmCall, true);
-        addSwitch(ctx, card, "Hide Home Stories Bar", DetorConfig.isHideStoriesBar(), DetorConfig::setHideStoriesBar, true);
-        addSwitch(ctx, card, "Forward Without Quote Default", DetorConfig.isForwardNoQuote(), DetorConfig::setForwardNoQuote, false);
-        contentList.addView(card);
     }
 
     // ==================== PREMIUM UI HELPERS ====================
@@ -431,7 +481,7 @@ public class DetorSettingsActivity extends BaseFragment {
         row.addView(col, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
 
         if (!TextUtils.isEmpty(statusPill)) {
-            boolean active = "ACTIVE".equals(statusPill);
+            boolean active = "ACTIVE".equals(statusPill) || "FX ON".equals(statusPill);
             TextView pill = new TextView(ctx);
             pill.setText(statusPill);
             pill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
@@ -469,7 +519,6 @@ public class DetorSettingsActivity extends BaseFragment {
     private View makeActionRow(Context ctx, String title, String sub, boolean divider, View.OnClickListener click) {
         LinearLayout wrap = new LinearLayout(ctx);
         wrap.setOrientation(LinearLayout.VERTICAL);
-
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(12));
@@ -522,16 +571,13 @@ public class DetorSettingsActivity extends BaseFragment {
         contentList.addView(tv);
     }
 
-    private interface TextSetter {
-        void onSave(String val);
-    }
+    private interface TextSetter { void onSave(String val); }
 
     private void showEditDialog(Context ctx, String title, String current, boolean multiline, TextSetter onSave) {
         EditText et = new EditText(ctx);
         et.setText(current);
         et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         et.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-        et.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
         if (multiline) {
             et.setMinLines(3);
             et.setMaxLines(6);
