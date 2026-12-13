@@ -7015,7 +7015,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
                 userSwitchObject = null;
             }
             TLRPC.GroupCallParticipant participant = call.participants.get(MessageObject.getPeerId(selfPeer));
-            if (!voIPService.micSwitching && participant != null && !participant.can_self_unmute && participant.muted && !canManageCall() && !org.telegram.messenger.DetorConfig.isCallGhostSpeak()) {
+            if (!voIPService.micSwitching && participant != null && !participant.can_self_unmute && participant.muted && !canManageCall()) {
                 cancelMutePress();
                 if (participant.raise_hand_rating != 0) {
                     updateMuteButton(MUTE_BUTTON_STATE_RAISED_HAND, animated);

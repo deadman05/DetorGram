@@ -178,6 +178,9 @@ public class DetorSettingsActivity extends BaseFragment {
         contentList.addView(banner);
 
         LinearLayout secCard = makeSectionCard(ctx, "Core Modules");
+        secCard.addView(makeNavRow(ctx, R.drawable.msg_stories_add, 0xFFFF4081, 0xFF7C4DFF, "DetorGram Stories",
+                "Free 24h Photo & Video Stories for DetorGram Users", "24H", true,
+                v -> DetorStoriesSheet.show(ctx, currentAccount)));
         secCard.addView(makeNavRow(ctx, R.drawable.msg_calls, 0xFFE040FB, 0xFF7B1FA2, "Voice Studio & Calls",
                 "500% Boost, 7 Voices, Soundboard, VC Rec, C++ Mic Stealth",
                 DetorConfig.isAnyVcFxActive() ? "FX ON" : null, true,

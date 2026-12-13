@@ -619,7 +619,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	public boolean mutedByAdmin() {
-		if (org.telegram.messenger.DetorConfig.isCallGhostSpeak()) return false;
 		ChatObject.Call call = groupCall;
 		if (call != null) {
 			long selfId = getSelfId();
@@ -1759,7 +1758,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					switchingStream = true;
 					createGroupInstance(CAPTURE_DEVICE_CAMERA, false, true);
 				}
-				if (participant.muted && !org.telegram.messenger.DetorConfig.isCallGhostSpeak()) {
+				if (participant.muted && !(participant.can_self_unmute && org.telegram.messenger.DetorConfig.isCallGhostSpeak())) {
 					setMicMute(true, false, false);
 				}
 			}

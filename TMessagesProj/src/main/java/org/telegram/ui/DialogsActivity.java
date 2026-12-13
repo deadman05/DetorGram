@@ -3139,6 +3139,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         ActionBarMenu menu = actionBar.createMenu();
         menu.setTranslationX(-dp(5));
+        DetorStoriesSheet.attachHomeButton(this, menu);
         searchItem = menu.addItem(0, R.drawable.outline_header_search).setIsSearchField(true, false);
         searchItem.setOnClickListener(v -> {
             showSearch(true, false, true);
@@ -5095,9 +5096,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 } catch (Exception ignored) {}
                 if (dialogId == UserConfig.getInstance(currentAccount).getClientUserId()) {
                     if (!storiesEnabled) {
-                        if (dialogStoriesCell != null) {
-                            dialogStoriesCell.showPremiumHint();
-                        }
+                        DetorStoriesSheet.show(getParentActivity(), currentAccount);
                         return;
                     }
                     filterOptions.add(R.drawable.msg_stories_add, LocaleController.getString(R.string.AddStory), Theme.key_actionBarDefaultSubmenuItemIcon, Theme.key_actionBarDefaultSubmenuItem, () -> {

@@ -871,13 +871,36 @@ public class DetorChatHub {
         mainHandler.post(step);
     }
 
-    private static void sendBlankMessage(ChatActivity chat) {
-        SendMessagesHelper.getInstance(chat.getCurrentAccount()).sendMessage(
-                SendMessagesHelper.SendMessageParams.of(
-                        BLANK_MESSAGE_PAYLOAD, chat.getDialogId(), null, null, null, false,
-                        null, null, null, true, 0, 0, null, false
-                )
-        );
+    private static void sendBlankMessage(final ChatActivity chat) {
+        Context ctx = chat.getParentActivity();
+        if (ctx == null) return;
+        final String[] modes = {
+                "Invisible Blank (Hangul Filler - Best)",
+                "Invisible Blank (Jungseong Filler)",
+                "Invisible Blank (Combining Joiner)",
+                "Invisible Spoiler Dot"
+        };
+        new AlertDialog.Builder(ctx)
+                .setTitle("Send Blank Message")
+                .setItems(modes, (d, which) -> {
+                    if (which == 3) {
+                        ArrayList<TLRPC.MessageEntity> ents = new ArrayList<>();
+                        TLRPC.TL_messageEntitySpoiler sp = new TLRPC.TL_messageEntitySpoiler();
+                        sp.offset = 0;
+                        sp.length = 1;
+                        ents.add(sp);
+                        SendMessagesHelper.getInstance(chat.getCurrentAccount()).sendMessage(
+                                SendMessagesHelper.SendMessageParams.of(".", chat.getDialogId(), null, null, null, false, ents, null, null, true, 0, 0, null, false)
+                        );
+                    } else {
+                        String payload = which == 0 ? "\u115F" : (which == 1 ? "\u1160" : "\u034F\u115F");
+                        SendMessagesHelper.getInstance(chat.getCurrentAccount()).sendMessage(
+                                SendMessagesHelper.SendMessageParams.of(payload, chat.getDialogId(), null, null, null, false, null, null, null, true, 0, 0, null, false)
+                        );
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private static void showTemplatesDialog(final ChatActivity chat) {

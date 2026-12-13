@@ -4563,10 +4563,6 @@ public class StoriesController {
     }
 
     public void canSendStoryFor(long dialogId, Utilities.Callback<Boolean> consumer, boolean showLimitsBottomSheet, Theme.ResourcesProvider resourcesProvider) {
-        if (org.telegram.messenger.DetorConfig.isMultiStoryUnlock() && dialogId == UserConfig.getInstance(currentAccount).getClientUserId()) {
-            consumer.run(true);
-            return;
-        }
         final TL_stories.TL_stories_canSendStory tl_stories_canSendStory = new TL_stories.TL_stories_canSendStory();
         tl_stories_canSendStory.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
         ConnectionsManager.getInstance(currentAccount).sendRequest(tl_stories_canSendStory, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
@@ -4623,7 +4619,11 @@ public class StoriesController {
                 } else if (err.text.equalsIgnoreCase("PREMIUM_ACCOUNT_REQUIRED")) {
                     BaseFragment lastFragment = LaunchActivity.getLastFragment();
                     if (showLimitsBottomSheet && lastFragment != null) {
-                        lastFragment.showDialog(new PremiumFeatureBottomSheet(lastFragment, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, true));
+                        if (org.telegram.messenger.DetorConfig.isMultiStoryUnlock()) {
+                            org.telegram.ui.DetorStoriesSheet.show(lastFragment.getParentActivity(), currentAccount);
+                        } else {
+                            lastFragment.showDialog(new PremiumFeatureBottomSheet(lastFragment, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, true));
+                        }
                     }
                     consumer.run(false);
                 } else {
