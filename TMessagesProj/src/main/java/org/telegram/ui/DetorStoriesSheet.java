@@ -39,8 +39,6 @@ import org.telegram.messenger.DetorStoriesManager;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
-import org.telegram.ui.ActionBar.ActionBarMenu;
-import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
@@ -56,37 +54,27 @@ import java.util.Map;
 
 public class DetorStoriesSheet {
 
-    public static final int HOME_STORIES_MENU_ID = 9995;
+    // ==================== DIRECT NATIVE STORY BAR TAP ENTRYPOINT ====================
+    public static boolean openUserStoriesViewer(final Context ctx, final int account, final long dialogId) {
+        if (ctx == null || dialogId <= 0) return false;
+        List<DetorStoriesManager.StoryItem> all = DetorStoriesManager.getAllCachedStories();
+        if (all.isEmpty()) return false;
 
-    // ==================== HOME ACTIONBAR BUTTON ====================
-    public static void attachHomeButton(final DialogsActivity activity, ActionBarMenu menu) {
-        if (activity == null || menu == null) return;
-        final Context ctx = activity.getParentActivity();
-        if (ctx == null) return;
+        // Reorder so tapped user's stories play first, followed seamlessly by other DetorGram users
+        List<DetorStoriesManager.StoryItem> ordered = new ArrayList<>();
+        for (DetorStoriesManager.StoryItem s : all) {
+            if (s.userId == dialogId) ordered.add(s);
+        }
+        if (ordered.isEmpty()) return false;
+        for (DetorStoriesManager.StoryItem s : all) {
+            if (s.userId != dialogId) ordered.add(s);
+        }
 
-        ActionBarMenuItem item = menu.addItemWithWidth(HOME_STORIES_MENU_ID, 0, AndroidUtilities.dp(40));
-        item.setContentDescription("DetorGram Stories");
-
-        ImageView badge = new ImageView(ctx);
-        badge.setImageResource(R.drawable.msg_stories_add);
-        badge.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
-        badge.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        int p = AndroidUtilities.dp(6);
-        badge.setPadding(p, p, p, p);
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFFFF5E9A, 0xFF7C4DFF, 0xFF2FB8FF}
-        );
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setStroke(AndroidUtilities.dp(1.2f), 0x88FFFFFF);
-        badge.setBackground(bg);
-        ScaleStateListAnimator.apply(badge);
-        item.addView(badge, LayoutHelper.createFrame(30, 30, Gravity.CENTER));
-
-        item.setOnClickListener(v -> show(activity.getParentActivity(), activity.getCurrentAccount()));
+        showFullScreenViewer(ctx, account, ordered, 0, () -> DetorStoriesManager.ensureFeedLoaded(account, true));
+        return true;
     }
 
-    // ==================== MAIN DETOR STORIES HUB SHEET ====================
+    // ==================== FULL HUB SHEET (SETTINGS SHORTCUT) ====================
     public static void show(final Context ctx, final int account) {
         if (ctx == null) return;
 
@@ -111,7 +99,6 @@ public class DetorStoriesSheet {
     private static void loadAndRenderHub(final Context ctx, final int account, final LinearLayout root, final BottomSheet sheet) {
         root.removeAllViews();
 
-        // Top Gradient Banner
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -140,7 +127,7 @@ public class DetorStoriesSheet {
         hCol.addView(title);
 
         TextView sub = new TextView(ctx);
-        sub.setText("Free 24h Stories • Visible to DetorGram Users");
+        sub.setText("Merged with Home Story Bar • 24h Free");
         sub.setTextColor(0xE0FFFFFF);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.2f);
         hCol.addView(sub);
@@ -163,7 +150,6 @@ public class DetorStoriesSheet {
 
         root.addView(header);
 
-        // Loading indicator
         LinearLayout loadingBox = new LinearLayout(ctx);
         loadingBox.setOrientation(LinearLayout.HORIZONTAL);
         loadingBox.setGravity(Gravity.CENTER);
@@ -190,6 +176,7 @@ public class DetorStoriesSheet {
                 root.addView(errTv);
                 return;
             }
+            DetorStoriesManager.ensureFeedLoaded(account, false);
 
             if (stories == null || stories.isEmpty()) {
                 LinearLayout empty = new LinearLayout(ctx);
@@ -211,7 +198,7 @@ public class DetorStoriesSheet {
                 empty.addView(et1);
 
                 TextView et2 = new TextView(ctx);
-                et2.setText("Pehli story post karein — sabhi DetorGram users ko 24 ghante tak dikhegi!");
+                et2.setText("Pehli story post karein — home screen ke story bar me sabhi DetorGram users ko 24h tak dikhegi!");
                 et2.setTextColor(0xAAFFFFFF);
                 et2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
                 et2.setGravity(Gravity.CENTER);
@@ -235,7 +222,6 @@ public class DetorStoriesSheet {
                 return;
             }
 
-            // Group stories by user for top Story Rings
             Map<Long, List<DetorStoriesManager.StoryItem>> byUser = new LinkedHashMap<>();
             for (DetorStoriesManager.StoryItem s : stories) {
                 List<DetorStoriesManager.StoryItem> uList = byUser.get(s.userId);
@@ -246,16 +232,13 @@ public class DetorStoriesSheet {
                 uList.add(s);
             }
 
-            // Horizontal Rings Strip
             HorizontalScrollView ringScroll = new HorizontalScrollView(ctx);
             ringScroll.setHorizontalScrollBarEnabled(false);
             LinearLayout ringRow = new LinearLayout(ctx);
             ringRow.setOrientation(LinearLayout.HORIZONTAL);
             ringRow.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(4), AndroidUtilities.dp(2), AndroidUtilities.dp(14));
 
-            // "Your Story +" first ring
             ringRow.addView(makeAddStoryRing(ctx, v -> showMediaPickerForStory(ctx, account, () -> loadAndRenderHub(ctx, account, root, sheet))));
-
             for (Map.Entry<Long, List<DetorStoriesManager.StoryItem>> entry : byUser.entrySet()) {
                 final List<DetorStoriesManager.StoryItem> uStories = entry.getValue();
                 ringRow.addView(makeUserStoryRing(ctx, uStories, v ->
@@ -265,7 +248,6 @@ public class DetorStoriesSheet {
             ringScroll.addView(ringRow);
             root.addView(ringScroll);
 
-            // Section Title
             TextView secTitle = new TextView(ctx);
             secTitle.setText("Active Stories (" + stories.size() + ")");
             secTitle.setTextColor(0xFF7CC6FF);
@@ -274,7 +256,6 @@ public class DetorStoriesSheet {
             secTitle.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), AndroidUtilities.dp(8));
             root.addView(secTitle);
 
-            // 2-Column Stories Preview Grid
             int gap = AndroidUtilities.dp(8);
             int cardH = AndroidUtilities.dp(195);
             for (int i = 0; i < stories.size(); i += 2) {
@@ -455,7 +436,6 @@ public class DetorStoriesSheet {
             card.addView(vidIcon, LayoutHelper.createFrame(42, 42, Gravity.CENTER));
         }
 
-        // Bottom dark scrim
         View scrim = new View(ctx);
         GradientDrawable sbg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -464,7 +444,6 @@ public class DetorStoriesSheet {
         scrim.setBackground(sbg);
         card.addView(scrim, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 86, Gravity.BOTTOM));
 
-        // Top-right media badge
         TextView badge = new TextView(ctx);
         badge.setText("video".equals(st.mediaType) ? "VIDEO" : DetorStoriesManager.formatTimeAgo(st.createdAt));
         badge.setTextColor(Color.WHITE);
@@ -478,7 +457,6 @@ public class DetorStoriesSheet {
         card.addView(badge, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
                 Gravity.TOP | Gravity.RIGHT, 0, 8, 8, 0));
 
-        // Bottom user info + views
         LinearLayout info = new LinearLayout(ctx);
         info.setOrientation(LinearLayout.VERTICAL);
         info.setPadding(AndroidUtilities.dp(10), 0, AndroidUtilities.dp(10), AndroidUtilities.dp(8));
@@ -533,7 +511,6 @@ public class DetorStoriesSheet {
         title.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), AndroidUtilities.dp(8));
         container.addView(title);
 
-        // Photos / Videos toggle tabs
         LinearLayout tabRow = new LinearLayout(ctx);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -709,7 +686,6 @@ public class DetorStoriesSheet {
         final ProgressBar spinner = new ProgressBar(ctx);
         root.addView(spinner, LayoutHelper.createFrame(38, 38, Gravity.CENTER));
 
-        // Top Bar
         LinearLayout topWrap = new LinearLayout(ctx);
         topWrap.setOrientation(LinearLayout.VERTICAL);
         topWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.statusBarHeight + AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
@@ -741,12 +717,20 @@ public class DetorStoriesSheet {
         uCol.addView(uMeta);
         userRow.addView(uCol, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
 
+        final TextView addMoreBtn = new TextView(ctx);
+        addMoreBtn.setText("+ Add");
+        addMoreBtn.setTextColor(0xFF4FC3F7);
+        addMoreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        addMoreBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        addMoreBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        userRow.addView(addMoreBtn);
+
         final TextView delBtn = new TextView(ctx);
         delBtn.setText("Delete");
         delBtn.setTextColor(0xFFFF8A80);
         delBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         delBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        delBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(10), AndroidUtilities.dp(6));
+        delBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
         userRow.addView(delBtn);
 
         TextView closeBtn = new TextView(ctx);
@@ -760,7 +744,6 @@ public class DetorStoriesSheet {
         topWrap.addView(userRow);
         root.addView(topWrap, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
 
-        // Bottom Bar (Caption + Views)
         LinearLayout botWrap = new LinearLayout(ctx);
         botWrap.setOrientation(LinearLayout.VERTICAL);
         botWrap.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(18), AndroidUtilities.dp(16), AndroidUtilities.dp(24));
@@ -792,7 +775,6 @@ public class DetorStoriesSheet {
             }
             final DetorStoriesManager.StoryItem st = list.get(curIdx[0]);
 
-            // Progress segments
             segRow.removeAllViews();
             for (int i = 0; i < list.size(); i++) {
                 View seg = new View(ctx);
@@ -816,19 +798,21 @@ public class DetorStoriesSheet {
                 capTv.setText(st.caption);
             }
 
-            if (!st.viewed) {
-                st.viewed = true;
-                st.viewsCount++;
-                DetorStoriesManager.markViewedAsync(st.id, selfId);
-            }
-            viewsTv.setText("👁 " + st.viewsCount + " views  •  Tap left/right to navigate");
+            DetorStoriesManager.markStoryViewedAndNotify(account, st, selfId);
+            viewsTv.setText("👁 " + st.viewsCount + " views  •  DetorGram Story");
 
             boolean isOwner = (st.userId == selfId);
+            addMoreBtn.setVisibility(isOwner ? View.VISIBLE : View.GONE);
+            addMoreBtn.setOnClickListener(v -> {
+                dialog.dismiss();
+                showMediaPickerForStory(ctx, account, onMutated);
+            });
+
             delBtn.setVisibility(isOwner ? View.VISIBLE : View.GONE);
             delBtn.setOnClickListener(v -> new AlertDialog.Builder(ctx)
                     .setTitle("Delete Story?")
                     .setMessage("Remove this story from DetorGram?")
-                    .setPositiveButton("Delete", (d, w) -> DetorStoriesManager.deleteStoryAsync(st.id, selfId, (ok, msg) -> {
+                    .setPositiveButton("Delete", (d, w) -> DetorStoriesManager.deleteStoryAsync(account, st.id, selfId, (ok, msg) -> {
                         Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
                         if (ok) {
                             dialog.dismiss();
@@ -866,7 +850,6 @@ public class DetorStoriesSheet {
             }
         };
 
-        // Tap left 30% -> previous, right 70% -> next
         root.setOnTouchListener((v, ev) -> {
             if (ev.getAction() == MotionEvent.ACTION_UP) {
                 float x = ev.getX();

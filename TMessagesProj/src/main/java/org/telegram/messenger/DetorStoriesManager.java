@@ -22,8 +22,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 public class DetorStoriesManager {
@@ -31,6 +32,7 @@ public class DetorStoriesManager {
     public static final String API_URL = "https://vippanel12.site/DetorGram/detor_stories.php";
     private static final String API_KEY = "DETORGRAM_STORIES_V4_KEY";
     private static final long MAX_VIDEO_BYTES = 14L * 1024L * 1024L;
+    private static final long REFRESH_INTERVAL_MS = 35_000L;
 
     public static class StoryItem {
         public String id;
@@ -62,7 +64,13 @@ public class DetorStoriesManager {
         void onLoaded(Bitmap bitmap);
     }
 
-    private static final LruCache<String, Bitmap> bitmapCache = new LruCache<String, Bitmap>(24) {
+    private static final Object cacheLock = new Object();
+    private static final List<StoryItem> cachedStories = new ArrayList<>();
+    private static final LinkedHashMap<Long, List<StoryItem>> cachedByUser = new LinkedHashMap<>();
+    private static volatile long lastFetchMs = 0L;
+    private static volatile boolean isFetching = false;
+
+    private static final LruCache<String, Bitmap> bitmapCache = new LruCache<String, Bitmap>(28) {
         @Override
         protected int sizeOf(String key, Bitmap value) {
             return 1;
@@ -79,6 +87,134 @@ public class DetorStoriesManager {
         return tok;
     }
 
+    // ==================== NATIVE STORY BAR CACHE HELPERS ====================
+    public static void ensureFeedLoaded(final int account, final boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && (isFetching || (now - lastFetchMs < REFRESH_INTERVAL_MS))) {
+            return;
+        }
+        isFetching = true;
+        final long selfId = UserConfig.getInstance(account).getClientUserId();
+        fetchFeedAsync(selfId, (stories, error) -> {
+            isFetching = false;
+            if (error == null && stories != null) {
+                lastFetchMs = System.currentTimeMillis();
+                updateCacheAndNotify(account, stories);
+            }
+        });
+    }
+
+    private static void updateCacheAndNotify(int account, List<StoryItem> stories) {
+        synchronized (cacheLock) {
+            cachedStories.clear();
+            cachedByUser.clear();
+            if (stories != null) {
+                cachedStories.addAll(stories);
+                for (StoryItem s : stories) {
+                    if (s.userId <= 0) continue;
+                    List<StoryItem> uList = cachedByUser.get(s.userId);
+                    if (uList == null) {
+                        uList = new ArrayList<>();
+                        cachedByUser.put(s.userId, uList);
+                    }
+                    uList.add(s);
+                }
+            }
+        }
+
+        // Register lightweight placeholder users for unknown DetorGram users so native DialogStoriesCell renders name + avatar cleanly
+        try {
+            MessagesController mc = MessagesController.getInstance(account);
+            if (stories != null) {
+                for (StoryItem s : stories) {
+                    if (s.userId <= 0) continue;
+                    if (mc.getUser(s.userId) == null) {
+                        TLRPC.TL_user synth = new TLRPC.TL_user();
+                        synth.id = s.userId;
+                        synth.first_name = TextUtils.isEmpty(s.name) ? "Detor User" : s.name;
+                        synth.last_name = "";
+                        if (!TextUtils.isEmpty(s.username)) {
+                            synth.username = s.username;
+                            synth.flags |= 8;
+                        }
+                        mc.putUser(synth, true);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.storiesUpdated);
+        } catch (Throwable ignored) {}
+    }
+
+    public static boolean hasAnyStories() {
+        synchronized (cacheLock) {
+            return !cachedByUser.isEmpty();
+        }
+    }
+
+    public static boolean hasUserStories(long userId) {
+        if (userId <= 0) return false;
+        synchronized (cacheLock) {
+            List<StoryItem> list = cachedByUser.get(userId);
+            return list != null && !list.isEmpty();
+        }
+    }
+
+    public static boolean hasUnreadUserStories(long userId) {
+        if (userId <= 0) return false;
+        synchronized (cacheLock) {
+            List<StoryItem> list = cachedByUser.get(userId);
+            if (list == null) return false;
+            for (StoryItem s : list) {
+                if (!s.viewed) return true;
+            }
+            return false;
+        }
+    }
+
+    public static List<Long> getStoryUserIds() {
+        synchronized (cacheLock) {
+            return new ArrayList<>(cachedByUser.keySet());
+        }
+    }
+
+    public static List<StoryItem> getUserStories(long userId) {
+        synchronized (cacheLock) {
+            List<StoryItem> list = cachedByUser.get(userId);
+            return list != null ? new ArrayList<>(list) : new ArrayList<>();
+        }
+    }
+
+    public static List<StoryItem> getAllCachedStories() {
+        synchronized (cacheLock) {
+            return new ArrayList<>(cachedStories);
+        }
+    }
+
+    public static void markStoryViewedAndNotify(int account, StoryItem item, long viewerId) {
+        if (item == null || TextUtils.isEmpty(item.id)) return;
+        if (!item.viewed) {
+            item.viewed = true;
+            item.viewsCount++;
+            synchronized (cacheLock) {
+                for (StoryItem s : cachedStories) {
+                    if (item.id.equals(s.id)) {
+                        s.viewed = true;
+                        s.viewsCount = item.viewsCount;
+                        break;
+                    }
+                }
+            }
+            markViewedAsync(item.id, viewerId);
+            try {
+                NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.storiesUpdated);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    // ==================== BACKEND NETWORK CALLS ====================
     public static void fetchFeedAsync(final long viewerId, final FeedCallback cb) {
         Utilities.globalQueue.postRunnable(() -> {
             HttpURLConnection conn = null;
@@ -208,6 +344,7 @@ public class DetorStoriesManager {
 
                 JSONObject obj = new JSONObject(resp);
                 if (code == 200 && obj.optBoolean("ok", false)) {
+                    ensureFeedLoaded(account, true);
                     postUpload(cb, true, "Story live for 24h on DetorGram!");
                 } else {
                     postUpload(cb, false, obj.optString("error", "Upload failed (" + code + ")"));
@@ -239,7 +376,7 @@ public class DetorStoriesManager {
         });
     }
 
-    public static void deleteStoryAsync(final String storyId, final long userId, final DeleteCallback cb) {
+    public static void deleteStoryAsync(final int account, final String storyId, final long userId, final DeleteCallback cb) {
         Utilities.globalQueue.postRunnable(() -> {
             HttpURLConnection conn = null;
             try {
@@ -256,6 +393,7 @@ public class DetorStoriesManager {
                 String resp = readStream(is);
                 JSONObject obj = new JSONObject(resp);
                 if (code == 200 && obj.optBoolean("ok", false)) {
+                    ensureFeedLoaded(account, true);
                     postDelete(cb, true, "Story deleted");
                 } else {
                     postDelete(cb, false, obj.optString("error", "Delete failed"));

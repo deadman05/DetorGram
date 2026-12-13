@@ -251,6 +251,9 @@ public class StoriesController {
         if (dialogId == 0) {
             return false;
         }
+        if (org.telegram.messenger.DetorStoriesManager.hasUserStories(dialogId)) {
+            return true;
+        }
         if (hasUploadingStories(dialogId)) {
             return true;
         }
@@ -284,10 +287,11 @@ public class StoriesController {
         if (org.telegram.messenger.DetorConfig.isHideStoriesBar()) {
             return false;
         }
-        return (dialogListStories != null && dialogListStories.size() > 0) || hasSelfStories();
+        return (dialogListStories != null && dialogListStories.size() > 0) || hasSelfStories() || org.telegram.messenger.DetorStoriesManager.hasAnyStories();
     }
 
     public void loadStories() {
+        org.telegram.messenger.DetorStoriesManager.ensureFeedLoaded(currentAccount, false);
         if (firstLoad) {
             loadingFromDatabase = true;
             storiesStorage.getAllStories(allStories -> {
@@ -1120,6 +1124,9 @@ public class StoriesController {
 
     public boolean hasSelfStories() {
         long clientUserId = UserConfig.getInstance(currentAccount).clientUserId;
+        if (org.telegram.messenger.DetorStoriesManager.hasUserStories(clientUserId)) {
+            return true;
+        }
         TL_stories.PeerStories storyItem = allStoriesMap.get(clientUserId);
         if (storyItem != null && !storyItem.stories.isEmpty()) {
             return true;
@@ -1388,6 +1395,9 @@ public class StoriesController {
     }
 
     public boolean hasUnreadStories(long dialogId) {
+        if (org.telegram.messenger.DetorStoriesManager.hasUnreadUserStories(dialogId)) {
+            return true;
+        }
         TL_stories.PeerStories userStories = allStoriesMap.get(dialogId);
         if (userStories == null) {
             userStories = getStoriesFromFullPeer(dialogId);
@@ -1463,6 +1473,9 @@ public class StoriesController {
     public int getUnreadState(long dialogId, int storyId) {
         if (dialogId == 0) {
             return STATE_READ;
+        }
+        if (org.telegram.messenger.DetorStoriesManager.hasUnreadUserStories(dialogId)) {
+            return STATE_UNREAD;
         }
         TL_stories.PeerStories peerStories = allStoriesMap.get(dialogId);
         if (peerStories == null) {

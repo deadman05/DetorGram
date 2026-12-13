@@ -3139,7 +3139,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         ActionBarMenu menu = actionBar.createMenu();
         menu.setTranslationX(-dp(5));
-        DetorStoriesSheet.attachHomeButton(this, menu);
         searchItem = menu.addItem(0, R.drawable.outline_header_search).setIsSearchField(true, false);
         searchItem.setOnClickListener(v -> {
             showSearch(true, false, true);
@@ -5101,6 +5100,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     }
                     filterOptions.add(R.drawable.msg_stories_add, LocaleController.getString(R.string.AddStory), Theme.key_actionBarDefaultSubmenuItemIcon, Theme.key_actionBarDefaultSubmenuItem, () -> {
                         dialogStoriesCell.openStoryRecorder();
+                    });
+                    filterOptions.add(R.drawable.msg_stories_add, "Add DetorGram Story", Theme.key_actionBarDefaultSubmenuItemIcon, Theme.key_actionBarDefaultSubmenuItem, () -> {
+                        DetorStoriesSheet.showMediaPickerForStory(getParentActivity(), currentAccount, () -> org.telegram.messenger.DetorStoriesManager.ensureFeedLoaded(currentAccount, true));
                     });
                     filterOptions.add(R.drawable.msg_stories_archive, LocaleController.getString(R.string.ArchivedStories), Theme.key_actionBarDefaultSubmenuItemIcon, Theme.key_actionBarDefaultSubmenuItem, () -> {
                         Bundle args = new Bundle();

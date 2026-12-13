@@ -472,7 +472,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         } catch (Exception ignored) {}
         if (cell.isSelf && !storiesController.hasSelfStories()) {
             if (!MessagesController.getInstance(currentAccount).storiesEnabled()) {
-                showPremiumHint();
+                org.telegram.ui.DetorStoriesSheet.showMediaPickerForStory(getContext(), currentAccount, () -> org.telegram.messenger.DetorStoriesManager.ensureFeedLoaded(currentAccount, true));
             } else {
                 openStoryRecorder();
             }
@@ -482,6 +482,10 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             return;
         }
         TL_stories.PeerStories userStories = storiesController.getStories(cell.dialogId);
+        if (userStories == null && org.telegram.messenger.DetorStoriesManager.hasUserStories(cell.dialogId)) {
+            org.telegram.ui.DetorStoriesSheet.openUserStoriesViewer(getContext(), currentAccount, cell.dialogId);
+            return;
+        }
         long startFromDialogId = cell.dialogId;
         if (globalCancelable != null) {
             globalCancelable.cancel();
@@ -601,6 +605,21 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
                 items.add(new Item(dialogId));
             }
         }
+        if (type != TYPE_ARCHIVE) {
+            long detorSelfId = UserConfig.getInstance(currentAccount).getClientUserId();
+            java.util.List<Long> detorIds = org.telegram.messenger.DetorStoriesManager.getStoryUserIds();
+            for (int d = 0; d < detorIds.size(); d++) {
+                long dId = detorIds.get(d);
+                if (dId == detorSelfId) continue;
+                boolean exists = false;
+                for (int k = 0; k < items.size(); k++) {
+                    if (items.get(k).dialogId == dId) { exists = true; break; }
+                }
+                if (!exists) {
+                    items.add(new Item(dId));
+                }
+            }
+        }
         int size = items.size();
         if (!storiesController.hasSelfStories()) {
             size--;
@@ -610,7 +629,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         totalCount = Math.max(1, Math.max(storiesController.getTotalStoriesCount(hidden), size));
 
         currentTitle = null;
-        if (storiesController.hasOnlySelfStories()) {
+        if (storiesController.hasOnlySelfStories() && items.size() <= 1) {
             if (storiesController.hasUploadingStories(UserConfig.getInstance(currentAccount).getClientUserId())) {
                 String str = LocaleController.getString(R.string.UploadingStory);
                 int index = str.indexOf("…");
@@ -992,6 +1011,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        org.telegram.messenger.DetorStoriesManager.ensureFeedLoaded(currentAccount, false);
         updateItems(false, false);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.storiesUpdated);
         ellipsizeSpanAnimator.onAttachedToWindow();
