@@ -12,13 +12,13 @@ on:
           - standalone
           - debug
       arch:
-        description: 'Architecture (afat = Universal All Devices ~45m, arm64 = Fast Build ~15m)'
+        description: 'Architecture (arm64 = Fast ~7m cached, afat = Universal All Devices)'
         required: true
-        default: 'afat'
+        default: 'arm64'
         type: choice
         options:
-          - afat
           - arm64
+          - afat
 
 jobs:
   build:
@@ -26,9 +26,12 @@ jobs:
     timeout-minutes: 120
 
     steps:
-      - name: Free up disk space
+      - name: Free up disk space (Keep NDK 27 if preinstalled)
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          if [ -d "$ANDROID_HOME/ndk" ]; then
+            find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 ! -name '27.2.12479018' -exec sudo rm -rf {} +
+          fi
           df -h
 
       - name: Checkout DetorGram source with submodules
@@ -43,10 +46,10 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Install native build dependencies
+      - name: Install native, ccache & branding dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build yasm nasm gperf meson pkg-config
+          sudo apt-get install -y ninja-build yasm nasm gperf meson pkg-config ccache python3-pil fonts-dejavu-core
           if command -v rustup >/dev/null 2>&1; then
             if [ "${{ inputs.arch }}" = "arm64" ]; then
               rustup target add aarch64-linux-android || true
@@ -67,22 +70,69 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Limit native build to arm64-v8a (Fast Build Only)
+      - name: Restore ccache (Native C++ Cache)
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.ccache
+          key: ccache-v1-${{ inputs.arch }}-${{ hashFiles('TMessagesProj/jni/CMakeLists.txt', 'TMessagesProj/jni/voip/org_telegram_messenger_voip_*.cpp', 'TMessagesProj/jni/voip/webrtc/modules/rtp_rtcp/source/rtp_sender_audio.cc') }}
+          restore-keys: |
+            ccache-v1-${{ inputs.arch }}-
+
+      - name: Enable ccache in CMakeLists.txt
+        run: |
+          python3 - << 'EOF'
+          import pathlib, re
+          cm = pathlib.Path("TMessagesProj/jni/CMakeLists.txt")
+          if cm.exists():
+              txt = cm.read_text(encoding="utf-8")
+              snippet = (
+                  '\nfind_program(CCACHE_PROGRAM ccache)\n'
+                  'if(CCACHE_PROGRAM)\n'
+                  '    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}" CACHE STRING "" FORCE)\n'
+                  '    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}" CACHE STRING "" FORCE)\n'
+                  '    message(STATUS "DetorGram CI: ccache enabled (${CCACHE_PROGRAM})")\n'
+                  'endif()\n'
+              )
+              if "CCACHE_PROGRAM" not in txt:
+                  txt = re.sub(r'(cmake_minimum_required\s*\([^)]*\))', r'\1' + snippet, txt, count=1)
+                  cm.write_text(txt, encoding="utf-8")
+                  print("ccache injected into TMessagesProj/jni/CMakeLists.txt")
+          EOF
+
+      - name: Limit native build strictly to arm64-v8a (Fast Build Only)
         if: ${{ inputs.arch == 'arm64' }}
         run: |
           python3 - << 'EOF'
           import pathlib, re
 
-          pattern = re.compile(r'abiFilters\s+["\'][^"\']+["\'](?:\s*,\s*["\'][^"\']+["\'])+')
-          for file_path in ["TMessagesProj/build.gradle", "TMessagesProj_AppStandalone/build.gradle"]:
+          # Handles single-line, multi-line, single/double quotes, and optional parentheses
+          abi_pat = re.compile(
+              r'abiFilters(\s*\(?\s*)["\'][^"\']+["\'](?:\s*,\s*["\'][^"\']+["\'])+(\s*\)?)',
+              re.MULTILINE
+          )
+          split_pat = re.compile(
+              r'(include\s+)["\'](?:armeabi-v7a|arm64-v8a|x86|x86_64)["\'](?:\s*,\s*["\'](?:armeabi-v7a|arm64-v8a|x86|x86_64)["\'])+',
+              re.MULTILINE
+          )
+
+          total = 0
+          for file_path in [
+              "TMessagesProj/build.gradle",
+              "TMessagesProj_App/build.gradle",
+              "TMessagesProj_AppStandalone/build.gradle",
+          ]:
               p = pathlib.Path(file_path)
               if not p.exists():
                   continue
-              text = p.read_text()
-              new_text, count = pattern.subn('abiFilters "arm64-v8a"', text)
-              if count:
-                  p.write_text(new_text)
-                  print(f"Patched {count} abiFilters block(s) in {file_path}")
+              text = p.read_text(encoding="utf-8")
+              new_text, c1 = abi_pat.subn(r'abiFilters\1"arm64-v8a"\2', text)
+              new_text, c2 = split_pat.subn(r'\1"arm64-v8a"', new_text)
+              if c1 or c2:
+                  p.write_text(new_text, encoding="utf-8")
+                  print(f"Patched {file_path}: abiFilters={c1}, splits={c2}")
+                  total += c1 + c2
+          print(f"Total arm64 ABI blocks patched: {total}")
           EOF
 
       - name: Decode release keystore
@@ -93,7 +143,6 @@ jobs:
 
       - name: Apply DetorGram App Logo & Startup Splash
         run: |
-          sudo apt-get install -y python3-pil fonts-dejavu-core
           python3 - << 'EOF'
           import pathlib, re
           from PIL import Image, ImageDraw, ImageFont
@@ -104,7 +153,6 @@ jobs:
               pathlib.Path("TMessagesProj_AppStandalone/src/main/res"),
           ]
 
-          # 1. Always enforce DetorGram app/intro branding in default strings.xml
           for root in res_roots:
               strings_xml = root / "values/strings.xml"
               if strings_xml.exists():
@@ -143,8 +191,6 @@ jobs:
           for root in res_roots:
               if not root.exists():
                   continue
-
-              # 2. Replace existing launcher & splash PNGs
               for pattern in ["ic_launcher*.png", "*splash*.png", "ic_logo*.png"]:
                   for png in root.rglob(pattern):
                       with Image.open(png) as orig:
@@ -152,7 +198,6 @@ jobs:
                       src.resize(size, Image.Resampling.LANCZOS).save(png, "PNG")
                       replaced += 1
 
-              # 3. Generate DetorGram brand icon + Android 12+ padded splash logo + branding text
               nodpi = root / "drawable-nodpi"
               nodpi.mkdir(parents=True, exist_ok=True)
               src.resize((512, 512), Image.Resampling.LANCZOS).save(nodpi / "detor_brand_icon.png", "PNG")
@@ -165,7 +210,6 @@ jobs:
               splash_canvas.save(nodpi / "detor_splash_logo.png", "PNG")
               make_brand_png(nodpi / "detor_splash_brand.png")
 
-              # 4. Adaptive Icon for Android 8-16
               anydpi = root / "mipmap-anydpi-v26"
               if anydpi.exists():
                   fg_canvas = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
@@ -193,9 +237,7 @@ jobs:
                   )
                   for xml in anydpi.glob("ic_launcher*.xml"):
                       xml.write_text(adaptive_xml, encoding="utf-8")
-                      print(f"Updated adaptive icon: {xml}")
 
-              # 5. Patch Android 12+ Splash Screen in styles.xml
               for style_xml in root.rglob("styles*.xml"):
                   stxt = style_xml.read_text(encoding="utf-8")
                   if "windowSplashScreenAnimatedIcon" in stxt:
@@ -218,26 +260,46 @@ jobs:
                           )
                       if ntxt != stxt:
                           style_xml.write_text(ntxt, encoding="utf-8")
-                          print(f"Patched splash style: {style_xml}")
 
           print(f"Replaced {replaced} launcher/splash PNG files.")
           EOF
 
       - name: Build DetorGram APK
+        env:
+          CCACHE_DIR: /home/runner/.ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPRESS: "1"
+          CCACHE_COMPRESSLEVEL: "6"
+          CCACHE_NOHASHDIR: "1"
+          CCACHE_SLOPPINESS: "pch_defines,time_macros,include_file_mtime,include_file_ctime"
         run: |
+          ccache -z || true
           chmod +x gradlew
           if [ "${{ inputs.build_type }}" = "debug" ]; then
             TASK=":TMessagesProj_AppStandalone:assembleAfatDebug"
           else
             TASK=":TMessagesProj_AppStandalone:assembleAfatStandalone"
           fi
-          ./gradlew $TASK \
+          EXTRA_ARGS=""
+          if [ "${{ inputs.arch }}" = "arm64" ]; then
+            EXTRA_ARGS="-Pandroid.injected.build.abi=arm64-v8a"
+          fi
+          ./gradlew $TASK $EXTRA_ARGS \
             --no-daemon \
             --build-cache \
             --max-workers=4 \
             -PRELEASE_STORE_PASSWORD="${{ secrets.STORE_PASSWORD }}" \
             -PRELEASE_KEY_ALIAS="${{ secrets.KEY_ALIAS }}" \
             -PRELEASE_KEY_PASSWORD="${{ secrets.KEY_PASSWORD }}"
+          echo "=== ccache stats ==="
+          ccache -s || true
+
+      - name: Save ccache (Even if Java build fails)
+        if: always() && steps.ccache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.ccache
+          key: ccache-v1-${{ inputs.arch }}-${{ hashFiles('TMessagesProj/jni/CMakeLists.txt', 'TMessagesProj/jni/voip/org_telegram_messenger_voip_*.cpp', 'TMessagesProj/jni/voip/webrtc/modules/rtp_rtcp/source/rtp_sender_audio.cc') }}
 
       - name: Upload DetorGram APK
         uses: actions/upload-artifact@v4
