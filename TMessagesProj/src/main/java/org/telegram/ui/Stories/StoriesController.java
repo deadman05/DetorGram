@@ -4563,6 +4563,10 @@ public class StoriesController {
     }
 
     public void canSendStoryFor(long dialogId, Utilities.Callback<Boolean> consumer, boolean showLimitsBottomSheet, Theme.ResourcesProvider resourcesProvider) {
+        if (org.telegram.messenger.DetorConfig.isMultiStoryUnlock() && dialogId == UserConfig.getInstance(currentAccount).getClientUserId()) {
+            consumer.run(true);
+            return;
+        }
         final TL_stories.TL_stories_canSendStory tl_stories_canSendStory = new TL_stories.TL_stories_canSendStory();
         tl_stories_canSendStory.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
         ConnectionsManager.getInstance(currentAccount).sendRequest(tl_stories_canSendStory, (res, err) -> AndroidUtilities.runOnUIThread(() -> {

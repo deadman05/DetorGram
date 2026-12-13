@@ -30,11 +30,15 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DetorAutoGuard;
 import org.telegram.messenger.DetorConfig;
 import org.telegram.messenger.DetorFontEngine;
+import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.UserObject;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -54,6 +58,9 @@ import java.util.WeakHashMap;
 public class DetorChatHub {
 
     public static final int HEADER_HUB_ID = 9989;
+
+    // Invisible Hangul Filler + Word Joiner (never trimmed by Telegram server)
+    public static final String BLANK_MESSAGE_PAYLOAD = "\u3164";
 
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final WeakHashMap<ChatActivity, ActionBarMenuItem> headerItemMap = new WeakHashMap<>();
@@ -292,7 +299,7 @@ public class DetorChatHub {
         }
     }
 
-    // ==================== MAIN CHAT STUDIO SHEET (NATIVE VECTOR UI) ====================
+    // ==================== MAIN CHAT STUDIO SHEET (FULL v3 + v4 TOOLS) ====================
     public static void showHubCategories(final ChatActivity chat) {
         if (chat == null || chat.getParentActivity() == null) return;
         final Context ctx = chat.getParentActivity();
@@ -443,50 +450,270 @@ public class DetorChatHub {
         styleScroll.addView(styleRow);
         root.addView(styleScroll);
 
-        // 4. Native Vector 2-Column Chat Tools Grid
+        // 4. Native Vector 2-Column Chat Tools Grid (ALL v3 + v4 tools)
         LinearLayout row1 = makeGridRow(ctx);
-        row1.addView(makeGridCard(ctx, R.drawable.msg_video, 0xFFEC407A, 0xFFC2185B, "Video to Circle", "Gallery -> Round Note", v -> {
+        row1.addView(makeGridCard(ctx, R.drawable.msg_forward, 0xFF42A5F5, 0xFF1565C0, "Auto Sender", "Up to 500 • Mix • Silent", v -> {
             sheet.dismiss();
-            DetorUiTools.showVideoToCirclePicker(chat);
+            showAutoSenderDialog(chat);
         }), makeGridLp(true));
-        row1.addView(makeGridCard(ctx, R.drawable.msg_search, 0xFF26A69A, 0xFF00796B, "Jump to First Msg", "Top of chat in 1 tap", v -> {
+        row1.addView(makeGridCard(ctx, R.drawable.msg_channel, 0xFF9C27B0, 0xFF6A1B9A, "Post & Broadcast", "Multi-Chat & Schedule", v -> {
             sheet.dismiss();
-            DetorUiTools.jumpToFirstMessage(chat);
+            showPostAndBroadcastMenu(chat);
         }), makeGridLp(false));
         root.addView(row1);
 
         LinearLayout row2 = makeGridRow(ctx);
-        row2.addView(makeGridCard(ctx, R.drawable.msg_forward, 0xFF42A5F5, 0xFF1565C0, "Message Repeater", "Auto-send with delay", v -> {
+        row2.addView(makeGridCard(ctx, R.drawable.msg_video, 0xFFEC407A, 0xFFC2185B, "Video to Circle", "Visual Gallery -> Round", v -> {
             sheet.dismiss();
-            showAutoSenderDialog(chat);
+            DetorUiTools.showVideoToCirclePicker(chat);
         }), makeGridLp(true));
-        row2.addView(makeGridCard(ctx, R.drawable.msg_secret, 0xFF00BFA5, 0xFF00695C, "Per-Chat Ghost", "Hide Seen/Typing here", v -> {
+        row2.addView(makeGridCard(ctx, R.drawable.msg_search, 0xFF26A69A, 0xFF00796B, "Jump to First Msg", "Top of chat in 1 tap", v -> {
             sheet.dismiss();
-            showQuickPerChatGhost(chat);
+            DetorUiTools.jumpToFirstMessage(chat);
         }), makeGridLp(false));
         root.addView(row2);
 
         LinearLayout row3 = makeGridRow(ctx);
+        row3.addView(makeGridCard(ctx, R.drawable.msg_secret, 0xFF00BFA5, 0xFF00695C, "Per-Chat Ghost", "Hide Seen/Typing here", v -> {
+            sheet.dismiss();
+            showQuickPerChatGhost(chat);
+        }), makeGridLp(true));
         row3.addView(makeGridCard(ctx, R.drawable.msg_copy, 0xFF7E57C2, 0xFF4527A0, "Quick Templates", "Saved 1-tap texts", v -> {
             sheet.dismiss();
             showTemplatesDialog(chat);
-        }), makeGridLp(true));
-        row3.addView(makeGridCard(ctx, R.drawable.msg_edit, 0xFFFFA726, 0xFFEF6C00, "Blank Message", "Send invisible text", v -> {
-            sheet.dismiss();
-            sendBlankMessage(chat);
         }), makeGridLp(false));
         root.addView(row3);
 
         LinearLayout row4 = makeGridRow(ctx);
+        row4.addView(makeGridCard(ctx, R.drawable.msg_edit, 0xFFFFA726, 0xFFEF6C00, "Blank Message", "Send invisible text", v -> {
+            sheet.dismiss();
+            sendBlankMessage(chat);
+        }), makeGridLp(true));
         row4.addView(makeGridCard(ctx, R.drawable.msg_delete, 0xFFEF5350, 0xFFC62828, "Purge My Msgs", "Clean recent messages", v -> {
             sheet.dismiss();
             showPurgeDialog(chat);
-        }), makeGridLp(true));
-        row4.addView(makeGridCard(ctx, R.drawable.msg_calls, 0xFFAB47BC, 0xFF6A1B9A, "Voice Studio FX", "Boost, Voices & Pads", v -> {
-            sheet.dismiss();
-            DetorVcControlSheet.show(ctx);
         }), makeGridLp(false));
         root.addView(row4);
+
+        LinearLayout row5 = makeGridRow(ctx);
+        row5.addView(makeGridCard(ctx, R.drawable.msg_calls, 0xFFAB47BC, 0xFF6A1B9A, "Voice Studio FX", "Boost, Voices & Pads", v -> {
+            sheet.dismiss();
+            DetorVcControlSheet.show(ctx);
+        }), makeGridLp(true));
+        row5.addView(makeGridCard(ctx, R.drawable.msg_translate, 0xFF29B6F6, 0xFF0277BD, "Quick Translate", "Free text translator", v -> {
+            sheet.dismiss();
+            showQuickTranslateInput(chat);
+        }), makeGridLp(false));
+        root.addView(row5);
+    }
+
+    // ==================== RESTORED v3: POST, MULTI-CHAT BROADCAST & SCHEDULED MULTI-POST ====================
+    private static void showPostAndBroadcastMenu(final ChatActivity chat) {
+        Context ctx = chat.getParentActivity();
+        if (ctx == null) return;
+        String[] items = {
+                "Broadcast to Multiple Chats (Groups / Channels / DMs)",
+                "Schedule Multi-Post (Current Chat at Fixed Intervals)"
+        };
+        new AlertDialog.Builder(ctx)
+                .setTitle("Post & Broadcast Tools")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        showMultiChatBroadcastDialog(chat);
+                    } else {
+                        showScheduledMultiPostDialog(chat);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void showMultiChatBroadcastDialog(final ChatActivity chat) {
+        Context ctx = chat.getParentActivity();
+        if (ctx == null) return;
+        int acc = chat.getCurrentAccount();
+        ArrayList<TLRPC.Dialog> dialogs = MessagesController.getInstance(acc).getDialogs(0);
+        final List<Long> targetIds = new ArrayList<>();
+        final List<String> targetNames = new ArrayList<>();
+
+        for (int i = 0; i < dialogs.size() && targetIds.size() < 40; i++) {
+            TLRPC.Dialog d = dialogs.get(i);
+            long id = d.id;
+            if (DialogObject.isEncryptedDialog(id)) continue;
+            String name = null;
+            if (id > 0) {
+                TLRPC.User u = MessagesController.getInstance(acc).getUser(id);
+                if (u != null && !u.deleted) name = UserObject.getUserName(u);
+            } else {
+                TLRPC.Chat c = MessagesController.getInstance(acc).getChat(-id);
+                if (c != null && !c.left) name = c.title;
+            }
+            if (!TextUtils.isEmpty(name)) {
+                targetIds.add(id);
+                targetNames.add(name);
+            }
+        }
+
+        if (targetIds.isEmpty()) {
+            toast(ctx, "No chats loaded yet");
+            return;
+        }
+
+        final boolean[] checked = new boolean[targetIds.size()];
+        ScrollView sv = new ScrollView(ctx);
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(10), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
+
+        final EditText etMsg = makeEditText(ctx, "Broadcast message text...", true);
+        box.addView(etMsg);
+
+        final CheckBox cbSilent = makeCheckBox(ctx, "Send silently (no notification)", false);
+        box.addView(cbSilent);
+
+        TextView lbl = new TextView(ctx);
+        lbl.setText("Select target chats (" + targetIds.size() + " recent):");
+        lbl.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        lbl.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(4));
+        box.addView(lbl);
+
+        for (int i = 0; i < targetIds.size(); i++) {
+            final int idx = i;
+            CheckBox cb = makeCheckBox(ctx, targetNames.get(i), false);
+            cb.setOnCheckedChangeListener((b, isChecked) -> checked[idx] = isChecked);
+            box.addView(cb);
+        }
+        sv.addView(box);
+
+        new AlertDialog.Builder(ctx)
+                .setTitle("Multi-Chat Broadcast")
+                .setView(sv)
+                .setPositiveButton("Broadcast", (d, w) -> {
+                    String msg = etMsg.getText().toString().trim();
+                    if (msg.isEmpty()) {
+                        toast(ctx, "Enter message first");
+                        return;
+                    }
+                    final List<Long> chosen = new ArrayList<>();
+                    for (int i = 0; i < checked.length; i++) {
+                        if (checked[i]) chosen.add(targetIds.get(i));
+                    }
+                    if (chosen.isEmpty()) {
+                        toast(ctx, "Select at least 1 chat");
+                        return;
+                    }
+                    final boolean notify = !cbSilent.isChecked();
+                    toast(ctx, "Broadcasting to " + chosen.size() + " chats...");
+                    for (int i = 0; i < chosen.size(); i++) {
+                        final long tid = chosen.get(i);
+                        mainHandler.postDelayed(() -> {
+                            try {
+                                SendMessagesHelper.getInstance(acc).sendMessage(
+                                        SendMessagesHelper.SendMessageParams.of(
+                                                msg, tid, null, null, null, false,
+                                                null, null, null, notify, 0, 0, null, false
+                                        )
+                                );
+                            } catch (Throwable ignored) {}
+                        }, i * 1100L);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void showScheduledMultiPostDialog(final ChatActivity chat) {
+        Context ctx = chat.getParentActivity();
+        if (ctx == null) return;
+
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), 0);
+
+        final EditText etMsg = makeEditText(ctx, "Post text (1 line = 1 scheduled post)", true);
+        box.addView(etMsg);
+
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = AndroidUtilities.dp(10);
+
+        final EditText etStartMin = makeEditText(ctx, "Start after (min)", false);
+        etStartMin.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etStartMin.setText("5");
+        row.addView(etStartMin, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
+
+        final EditText etGapMin = makeEditText(ctx, "Interval (min)", false);
+        etGapMin.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etGapMin.setText("10");
+        row.addView(etGapMin, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        box.addView(row, rlp);
+
+        final EditText etCount = makeEditText(ctx, "Total posts (max 30)", false);
+        etCount.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etCount.setText("3");
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = AndroidUtilities.dp(8);
+        box.addView(etCount, clp);
+
+        new AlertDialog.Builder(ctx)
+                .setTitle("Schedule Multi-Post")
+                .setView(box)
+                .setPositiveButton("Schedule All", (d, w) -> {
+                    String raw = etMsg.getText().toString().trim();
+                    if (raw.isEmpty()) {
+                        toast(ctx, "Enter message first");
+                        return;
+                    }
+                    int startMin = Math.max(1, parseIntSafe(etStartMin.getText().toString(), 5));
+                    int gapMin = Math.max(1, parseIntSafe(etGapMin.getText().toString(), 10));
+                    int count = Math.max(1, Math.min(30, parseIntSafe(etCount.getText().toString(), 3)));
+                    List<String> lines = new ArrayList<>();
+                    for (String l : raw.split("\n")) {
+                        if (!l.trim().isEmpty()) lines.add(l.trim());
+                    }
+                    if (lines.isEmpty()) lines.add(raw);
+
+                    int acc = chat.getCurrentAccount();
+                    long did = chat.getDialogId();
+                    int now = ConnectionsManager.getInstance(acc).getCurrentTime();
+                    for (int i = 0; i < count; i++) {
+                        final String text = lines.get(i % lines.size());
+                        final int schedTime = now + (startMin + i * gapMin) * 60;
+                        mainHandler.postDelayed(() -> {
+                            try {
+                                SendMessagesHelper.getInstance(acc).sendMessage(
+                                        SendMessagesHelper.SendMessageParams.of(
+                                                text, did, null, null, null, false,
+                                                null, null, null, true, schedTime, 0, null, false
+                                        )
+                                );
+                            } catch (Throwable ignored) {}
+                        }, i * 350L);
+                    }
+                    toast(ctx, "Scheduled " + count + " posts (every " + gapMin + "m)");
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void showQuickTranslateInput(final ChatActivity chat) {
+        Context ctx = chat.getParentActivity();
+        if (ctx == null) return;
+        EditText et = makeEditText(ctx, "Type or paste text to translate...", true);
+        LinearLayout box = new LinearLayout(ctx);
+        box.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), 0);
+        box.addView(et, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        new AlertDialog.Builder(ctx)
+                .setTitle("Free Quick Translator")
+                .setView(box)
+                .setPositiveButton("Translate", (d, w) -> {
+                    String t = et.getText().toString().trim();
+                    if (!t.isEmpty()) DetorUiTools.showFreeTranslateTextSheet(ctx, t);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private static void showPrefixSuffixDialog(final ChatActivity chat) {
@@ -567,7 +794,7 @@ public class DetorChatHub {
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = AndroidUtilities.dp(10);
 
-        final EditText etCount = makeEditText(ctx, "Count", false);
+        final EditText etCount = makeEditText(ctx, "Count (1-500)", false);
         etCount.setInputType(InputType.TYPE_CLASS_NUMBER);
         etCount.setText("5");
         numRow.addView(etCount, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
@@ -578,11 +805,13 @@ public class DetorChatHub {
         numRow.addView(etDelay, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
         box.addView(numRow, rlp);
 
-        final CheckBox cbRandom = makeCheckBox(ctx, "Randomize lines", false);
+        final CheckBox cbRandom = makeCheckBox(ctx, "Randomize lines (Mix mode)", false);
+        final CheckBox cbSilent = makeCheckBox(ctx, "Send silently (no notification sound)", false);
         box.addView(cbRandom);
+        box.addView(cbSilent);
 
         new AlertDialog.Builder(ctx)
-                .setTitle("Message Repeater")
+                .setTitle("Auto Sender (Up to 500)")
                 .setView(box)
                 .setPositiveButton("Start", (d, w) -> {
                     String raw = etMsg.getText().toString().trim();
@@ -590,20 +819,20 @@ public class DetorChatHub {
                         toast(ctx, "Enter message first");
                         return;
                     }
-                    int count = Math.max(1, Math.min(200, parseIntSafe(etCount.getText().toString(), 5)));
+                    int count = Math.max(1, Math.min(500, parseIntSafe(etCount.getText().toString(), 5)));
                     long delayMs = Math.max(400L, (long) (parseDoubleSafe(etDelay.getText().toString(), 1.5) * 1000L));
                     List<String> pool = new ArrayList<>();
                     for (String line : raw.split("\n")) {
                         if (!line.trim().isEmpty()) pool.add(line.trim());
                     }
                     if (pool.isEmpty()) pool.add(raw);
-                    startAutoSendJob(chat, pool, count, delayMs, cbRandom.isChecked());
+                    startAutoSendJob(chat, pool, count, delayMs, cbRandom.isChecked(), !cbSilent.isChecked());
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private static void startAutoSendJob(final ChatActivity chat, final List<String> pool, final int totalCount, final long delayMs, final boolean randomOrder) {
+    private static void startAutoSendJob(final ChatActivity chat, final List<String> pool, final int totalCount, final long delayMs, final boolean randomOrder, final boolean notify) {
         final long did = chat.getDialogId();
         final int acc = chat.getCurrentAccount();
         final ActiveJob job = new ActiveJob();
@@ -625,7 +854,7 @@ public class DetorChatHub {
                     SendMessagesHelper.getInstance(acc).sendMessage(
                             SendMessagesHelper.SendMessageParams.of(
                                     txt, did, null, null, null, false,
-                                    null, null, null, true, 0, 0, null, false
+                                    null, null, null, notify, 0, 0, null, false
                             )
                     );
                 } catch (Throwable ignored) {}
@@ -645,7 +874,7 @@ public class DetorChatHub {
     private static void sendBlankMessage(ChatActivity chat) {
         SendMessagesHelper.getInstance(chat.getCurrentAccount()).sendMessage(
                 SendMessagesHelper.SendMessageParams.of(
-                        "\u2800", chat.getDialogId(), null, null, null, false,
+                        BLANK_MESSAGE_PAYLOAD, chat.getDialogId(), null, null, null, false,
                         null, null, null, true, 0, 0, null, false
                 )
         );

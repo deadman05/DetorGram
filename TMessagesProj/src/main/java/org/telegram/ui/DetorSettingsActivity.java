@@ -234,8 +234,8 @@ public class DetorSettingsActivity extends BaseFragment {
         brand.addView(makeActionRow(ctx, "Switch App Icon (All Unlocked)",
                 "Switch between DetorGram Default, Vintage, Aqua, Premium, Turbo & Nox", true,
                 v -> DetorUiTools.showIconSwitcherDialog(ctx)));
-        brand.addView(makeActionRow(ctx, "Check for Updates (GitHub)",
-                "Current Version: DetorGram v" + DetorConfig.VERSION_NAME + " • deadman05/DetorGram", false,
+        brand.addView(makeActionRow(ctx, "Check for Updates",
+                "Current Version: DetorGram v" + DetorConfig.VERSION_NAME + " • Tap to check latest release", false,
                 v -> DetorUiTools.checkGitHubUpdates(ctx)));
         contentList.addView(brand);
     }
