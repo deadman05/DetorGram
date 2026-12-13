@@ -1,22 +1,23 @@
 package org.telegram.ui;
 
 import android.app.Dialog;
-import android.content.ContentUris;
 import android.content.Context;
-import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaScannerConnection;
 import android.media.ThumbnailUtils;
 import android.net.Uri;
-import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.TextUtils;
-import android.util.Size;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -35,10 +36,14 @@ import android.widget.Toast;
 import android.widget.VideoView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.DetorConfig;
 import org.telegram.messenger.DetorStoriesManager;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.browser.Browser;
+import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
@@ -46,6 +51,10 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ScaleStateListAnimator;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,13 +63,211 @@ import java.util.Map;
 
 public class DetorStoriesSheet {
 
+    public static final int HOME_STORIES_MENU_ID = 9995;
+    private static final long PHOTO_DURATION_MS = 6000L;
+
+    // ==================== HOME TOP-BAR QUICK ADD STORY ICON ====================
+    public static void attachHomeButton(final DialogsActivity activity, ActionBarMenu menu) {
+        if (activity == null || menu == null) return;
+        final Context ctx = activity.getParentActivity();
+        if (ctx == null) return;
+
+        ActionBarMenuItem item = menu.addItemWithWidth(HOME_STORIES_MENU_ID, 0, AndroidUtilities.dp(40));
+        item.setContentDescription("Add DetorGram Story");
+
+        ImageView badge = new ImageView(ctx);
+        badge.setImageResource(R.drawable.msg_stories_add);
+        badge.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
+        badge.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int p = AndroidUtilities.dp(6);
+        badge.setPadding(p, p, p, p);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFFF5E9A, 0xFF7C4DFF, 0xFF2FB8FF}
+        );
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setStroke(AndroidUtilities.dp(1.2f), 0x88FFFFFF);
+        badge.setBackground(bg);
+        ScaleStateListAnimator.apply(badge);
+        item.addView(badge, LayoutHelper.createFrame(30, 30, Gravity.CENTER));
+
+        // 1 Tap -> Open real System Gallery directly to post a Story
+        item.setOnClickListener(v -> showMediaPickerForStory(
+                activity.getParentActivity(),
+                activity.getCurrentAccount(),
+                () -> DetorStoriesManager.ensureFeedLoaded(activity.getCurrentAccount(), true)
+        ));
+
+        // Long Press -> Open full DetorGram Stories Hub
+        item.setOnLongClickListener(v -> {
+            show(activity.getParentActivity(), activity.getCurrentAccount());
+            return true;
+        });
+    }
+
+    // ==================== DIRECT SYSTEM GALLERY ENTRYPOINT ====================
+    public static void showMediaPickerForStory(final Context ctx, final int account, final Runnable onPosted) {
+        DetorUiTools.launchStoryGalleryPicker(ctx, account, onPosted);
+    }
+
+    // ==================== PREVIEW + CAPTION DIALOG AFTER PICKING FROM GALLERY ====================
+    public static void showPreviewAndPostDialog(final Context ctx, final int account, final File mediaFile, final boolean isVideo, final Runnable onPosted) {
+        if (ctx == null || mediaFile == null || !mediaFile.exists()) return;
+
+        ScrollView scroll = new ScrollView(ctx);
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(16), AndroidUtilities.dp(16), AndroidUtilities.dp(24));
+        scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView title = new TextView(ctx);
+        title.setText("Post " + (isVideo ? "Video" : "Photo") + " to DetorGram Stories");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        root.addView(title);
+
+        long kb = Math.max(1L, mediaFile.length() / 1024L);
+        String sizeStr = kb > 1024 ? String.format(Locale.US, "%.1f MB", kb / 1024.0) : (kb + " KB");
+        TextView sub = new TextView(ctx);
+        sub.setText("Visible for 24 hours to all DetorGram users • " + sizeStr);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        sub.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
+        sub.setPadding(0, AndroidUtilities.dp(2), 0, AndroidUtilities.dp(12));
+        root.addView(sub);
+
+        // Preview Box
+        FrameLayout prevBox = new FrameLayout(ctx);
+        prevBox.setBackgroundColor(0xFF141926);
+        prevBox.setClipToOutline(true);
+        prevBox.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), AndroidUtilities.dp(16));
+            }
+        });
+        ImageView preview = new ImageView(ctx);
+        preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        prevBox.addView(preview, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+        if (isVideo) {
+            TextView vBadge = new TextView(ctx);
+            vBadge.setText("VIDEO STORY");
+            vBadge.setTextColor(Color.WHITE);
+            vBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+            vBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            vBadge.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+            GradientDrawable vb = new GradientDrawable();
+            vb.setCornerRadius(AndroidUtilities.dp(10));
+            vb.setColor(0xCCFF4081);
+            vBadge.setBackground(vb);
+            prevBox.addView(vBadge, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.RIGHT, 0, 10, 10, 0));
+        }
+
+        root.addView(prevBox, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 240, 0, 0, 0, 12));
+
+        // Load thumbnail async
+        Utilities.globalQueue.postRunnable(() -> {
+            Bitmap bmp = null;
+            try {
+                if (isVideo) {
+                    @SuppressWarnings("deprecation")
+                    Bitmap vb = ThumbnailUtils.createVideoThumbnail(mediaFile.getAbsolutePath(), MediaStore.Images.Thumbnails.FULL_SCREEN_KIND);
+                    bmp = vb;
+                } else {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(mediaFile.getAbsolutePath(), o);
+                    int s = 1;
+                    while (o.outWidth / s > 720 || o.outHeight / s > 720) s *= 2;
+                    o.inJustDecodeBounds = false;
+                    o.inSampleSize = s;
+                    bmp = BitmapFactory.decodeFile(mediaFile.getAbsolutePath(), o);
+                }
+            } catch (Throwable ignored) {}
+            final Bitmap fBmp = bmp;
+            if (fBmp != null) {
+                AndroidUtilities.runOnUIThread(() -> preview.setImageBitmap(fBmp));
+            }
+        });
+
+        final EditText etCap = new EditText(ctx);
+        etCap.setHint("Write a caption (optional)...");
+        etCap.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        etCap.setHintTextColor(Theme.getColor(Theme.key_dialogTextGray3));
+        etCap.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        etCap.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(14), AndroidUtilities.dp(11));
+        GradientDrawable ebg = new GradientDrawable();
+        ebg.setCornerRadius(AndroidUtilities.dp(14));
+        ebg.setColor(Theme.isCurrentThemeDark() ? 0x1EFFFFFF : 0x0C000000);
+        etCap.setBackground(ebg);
+        root.addView(etCap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 14));
+
+        LinearLayout btnRow = new LinearLayout(ctx);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        BottomSheet.Builder b = new BottomSheet.Builder(ctx);
+        b.setCustomView(scroll);
+        final BottomSheet sheet = b.create();
+
+        TextView changeBtn = new TextView(ctx);
+        changeBtn.setText("Change");
+        changeBtn.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        changeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        changeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        changeBtn.setGravity(Gravity.CENTER);
+        changeBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+        GradientDrawable chBg = new GradientDrawable();
+        chBg.setCornerRadius(AndroidUtilities.dp(14));
+        chBg.setColor(Theme.isCurrentThemeDark() ? 0x22FFFFFF : 0x14000000);
+        changeBtn.setBackground(chBg);
+        ScaleStateListAnimator.apply(changeBtn);
+        changeBtn.setOnClickListener(v -> {
+            sheet.dismiss();
+            showMediaPickerForStory(ctx, account, onPosted);
+        });
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp1.rightMargin = AndroidUtilities.dp(8);
+        btnRow.addView(changeBtn, lp1);
+
+        final TextView postBtn = new TextView(ctx);
+        postBtn.setText("Post Story");
+        postBtn.setTextColor(Color.WHITE);
+        postBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        postBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        postBtn.setGravity(Gravity.CENTER);
+        postBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+        GradientDrawable pBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFFFF4081, 0xFF7C4DFF});
+        pBg.setCornerRadius(AndroidUtilities.dp(14));
+        postBtn.setBackground(pBg);
+        ScaleStateListAnimator.apply(postBtn);
+        postBtn.setOnClickListener(v -> {
+            postBtn.setEnabled(false);
+            postBtn.setText("Uploading...");
+            DetorStoriesManager.uploadStoryAsync(account, mediaFile, isVideo, etCap.getText().toString(), (ok, msg) -> {
+                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
+                if (ok) {
+                    sheet.dismiss();
+                    if (onPosted != null) onPosted.run();
+                } else {
+                    postBtn.setEnabled(true);
+                    postBtn.setText("Post Story");
+                }
+            });
+        });
+        btnRow.addView(postBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f));
+        root.addView(btnRow);
+
+        sheet.show();
+    }
+
     // ==================== DIRECT NATIVE STORY BAR TAP ENTRYPOINT ====================
     public static boolean openUserStoriesViewer(final Context ctx, final int account, final long dialogId) {
         if (ctx == null || dialogId <= 0) return false;
         List<DetorStoriesManager.StoryItem> all = DetorStoriesManager.getAllCachedStories();
         if (all.isEmpty()) return false;
 
-        // Reorder so tapped user's stories play first, followed seamlessly by other DetorGram users
         List<DetorStoriesManager.StoryItem> ordered = new ArrayList<>();
         for (DetorStoriesManager.StoryItem s : all) {
             if (s.userId == dialogId) ordered.add(s);
@@ -74,7 +281,7 @@ public class DetorStoriesSheet {
         return true;
     }
 
-    // ==================== FULL HUB SHEET (SETTINGS SHORTCUT) ====================
+    // ==================== FULL HUB SHEET (SETTINGS / LONG-PRESS SHORTCUT) ====================
     public static void show(final Context ctx, final int account) {
         if (ctx == null) return;
 
@@ -145,7 +352,10 @@ public class DetorStoriesSheet {
         pbg.setStroke(AndroidUtilities.dp(1), 0x77FFFFFF);
         postBtn.setBackground(pbg);
         ScaleStateListAnimator.apply(postBtn);
-        postBtn.setOnClickListener(v -> showMediaPickerForStory(ctx, account, () -> loadAndRenderHub(ctx, account, root, sheet)));
+        postBtn.setOnClickListener(v -> {
+            sheet.dismiss();
+            showMediaPickerForStory(ctx, account, () -> DetorStoriesManager.ensureFeedLoaded(account, true));
+        });
         header.addView(postBtn);
 
         root.addView(header);
@@ -215,7 +425,10 @@ public class DetorStoriesSheet {
                 fbg.setCornerRadius(AndroidUtilities.dp(14));
                 firstBtn.setBackground(fbg);
                 ScaleStateListAnimator.apply(firstBtn);
-                firstBtn.setOnClickListener(v -> showMediaPickerForStory(ctx, account, () -> loadAndRenderHub(ctx, account, root, sheet)));
+                firstBtn.setOnClickListener(v -> {
+                    sheet.dismiss();
+                    showMediaPickerForStory(ctx, account, () -> DetorStoriesManager.ensureFeedLoaded(account, true));
+                });
                 empty.addView(firstBtn);
 
                 root.addView(empty);
@@ -238,7 +451,10 @@ public class DetorStoriesSheet {
             ringRow.setOrientation(LinearLayout.HORIZONTAL);
             ringRow.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(4), AndroidUtilities.dp(2), AndroidUtilities.dp(14));
 
-            ringRow.addView(makeAddStoryRing(ctx, v -> showMediaPickerForStory(ctx, account, () -> loadAndRenderHub(ctx, account, root, sheet))));
+            ringRow.addView(makeAddStoryRing(ctx, v -> {
+                sheet.dismiss();
+                showMediaPickerForStory(ctx, account, () -> DetorStoriesManager.ensureFeedLoaded(account, true));
+            }));
             for (Map.Entry<Long, List<DetorStoriesManager.StoryItem>> entry : byUser.entrySet()) {
                 final List<DetorStoriesManager.StoryItem> uStories = entry.getValue();
                 ringRow.addView(makeUserStoryRing(ctx, uStories, v ->
@@ -283,6 +499,402 @@ public class DetorStoriesSheet {
                     row.addView(card, clp);
                 }
                 root.addView(row);
+            }
+        });
+    }
+
+    // ==================== PRO FULL-SCREEN STORY VIEWER ====================
+    // Features: Animated auto-progress bars, Hold-to-Pause, Swipe-Down to Close, Save to Gallery, Tap Name to DM
+    private static void showFullScreenViewer(final Context ctx, final int account, final List<DetorStoriesManager.StoryItem> list, final int startIndex, final Runnable onMutated) {
+        if (ctx == null || list == null || list.isEmpty()) return;
+
+        final Dialog dialog = new Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        final FrameLayout root = new FrameLayout(ctx);
+        root.setBackgroundColor(Color.BLACK);
+
+        final ImageView photoView = new ImageView(ctx);
+        photoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        root.addView(photoView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+        final VideoView videoView = new VideoView(ctx);
+        root.addView(videoView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
+
+        final ProgressBar spinner = new ProgressBar(ctx);
+        root.addView(spinner, LayoutHelper.createFrame(38, 38, Gravity.CENTER));
+
+        // Top Overlay
+        final LinearLayout topWrap = new LinearLayout(ctx);
+        topWrap.setOrientation(LinearLayout.VERTICAL);
+        topWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.statusBarHeight + AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+        topWrap.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xCC000000, 0x00000000}));
+
+        final LinearLayout segRow = new LinearLayout(ctx);
+        segRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(3));
+        segLp.bottomMargin = AndroidUtilities.dp(10);
+        topWrap.addView(segRow, segLp);
+
+        LinearLayout userRow = new LinearLayout(ctx);
+        userRow.setOrientation(LinearLayout.HORIZONTAL);
+        userRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final TextView uName = new TextView(ctx);
+        uName.setTextColor(Color.WHITE);
+        uName.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        uName.setTypeface(Typeface.DEFAULT_BOLD);
+
+        final TextView uMeta = new TextView(ctx);
+        uMeta.setTextColor(0xCCFFFFFF);
+        uMeta.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+
+        final LinearLayout uCol = new LinearLayout(ctx);
+        uCol.setOrientation(LinearLayout.VERTICAL);
+        uCol.addView(uName);
+        uCol.addView(uMeta);
+        userRow.addView(uCol, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+
+        final TextView saveBtn = new TextView(ctx);
+        saveBtn.setText("Save");
+        saveBtn.setTextColor(0xFF69F0AE);
+        saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        saveBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        saveBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        userRow.addView(saveBtn);
+
+        final TextView addMoreBtn = new TextView(ctx);
+        addMoreBtn.setText("+ Add");
+        addMoreBtn.setTextColor(0xFF4FC3F7);
+        addMoreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        addMoreBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        addMoreBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        userRow.addView(addMoreBtn);
+
+        final TextView delBtn = new TextView(ctx);
+        delBtn.setText("Delete");
+        delBtn.setTextColor(0xFFFF8A80);
+        delBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        delBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        delBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        userRow.addView(delBtn);
+
+        TextView closeBtn = new TextView(ctx);
+        closeBtn.setText("✕");
+        closeBtn.setTextColor(Color.WHITE);
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        closeBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4));
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        userRow.addView(closeBtn);
+
+        topWrap.addView(userRow);
+        root.addView(topWrap, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
+
+        // Bottom Overlay
+        final LinearLayout botWrap = new LinearLayout(ctx);
+        botWrap.setOrientation(LinearLayout.VERTICAL);
+        botWrap.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(18), AndroidUtilities.dp(16), AndroidUtilities.dp(24));
+        botWrap.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xCC000000, 0x00000000}));
+
+        final TextView capTv = new TextView(ctx);
+        capTv.setTextColor(Color.WHITE);
+        capTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        capTv.setPadding(0, 0, 0, AndroidUtilities.dp(8));
+        botWrap.addView(capTv);
+
+        final TextView viewsTv = new TextView(ctx);
+        viewsTv.setTextColor(0xCCFFFFFF);
+        viewsTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        viewsTv.setTypeface(Typeface.DEFAULT_BOLD);
+        botWrap.addView(viewsTv);
+
+        root.addView(botWrap, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
+
+        final long selfId = UserConfig.getInstance(account).getClientUserId();
+        final int[] curIdx = {Math.max(0, Math.min(list.size() - 1, startIndex))};
+        final Handler timerHandler = new Handler(Looper.getMainLooper());
+        final boolean[] isPaused = {false};
+        final boolean[] isClosed = {false};
+        final long[] elapsedMs = {0L};
+        final long[] totalDurMs = {PHOTO_DURATION_MS};
+        final long[] lastTickMs = {0L};
+        final ProgressBar[] segBars = new ProgressBar[list.size()];
+
+        // Build real smooth ProgressBars for each story segment
+        for (int i = 0; i < list.size(); i++) {
+            ProgressBar bar = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(1000);
+            bar.setProgress(0);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55FFFFFF));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, AndroidUtilities.dp(3), 1f);
+            if (i < list.size() - 1) slp.rightMargin = AndroidUtilities.dp(3);
+            segRow.addView(bar, slp);
+            segBars[i] = bar;
+        }
+
+        final Runnable[] showCurrent = new Runnable[1];
+        final Runnable[] tickRunnable = new Runnable[1];
+
+        tickRunnable[0] = () -> {
+            if (isClosed[0]) return;
+            long now = System.currentTimeMillis();
+            if (!isPaused[0] && spinner.getVisibility() != View.VISIBLE) {
+                DetorStoriesManager.StoryItem cur = list.get(curIdx[0]);
+                if ("video".equals(cur.mediaType)) {
+                    try {
+                        int d = videoView.getDuration();
+                        int p = videoView.getCurrentPosition();
+                        if (d > 0) {
+                            segBars[curIdx[0]].setProgress(Math.min(1000, (int) ((p * 1000L) / d)));
+                        }
+                    } catch (Throwable ignored) {}
+                } else {
+                    if (lastTickMs[0] > 0) {
+                        elapsedMs[0] += (now - lastTickMs[0]);
+                    }
+                    int prog = (int) Math.min(1000L, (elapsedMs[0] * 1000L) / Math.max(1000L, totalDurMs[0]));
+                    segBars[curIdx[0]].setProgress(prog);
+                    if (elapsedMs[0] >= totalDurMs[0]) {
+                        if (curIdx[0] < list.size() - 1) {
+                            curIdx[0]++;
+                            showCurrent[0].run();
+                        } else {
+                            dialog.dismiss();
+                        }
+                        return;
+                    }
+                }
+            }
+            lastTickMs[0] = now;
+            timerHandler.postDelayed(tickRunnable[0], 33);
+        };
+
+        showCurrent[0] = () -> {
+            if (curIdx[0] < 0 || curIdx[0] >= list.size()) {
+                dialog.dismiss();
+                return;
+            }
+            final DetorStoriesManager.StoryItem st = list.get(curIdx[0]);
+            elapsedMs[0] = 0L;
+            totalDurMs[0] = PHOTO_DURATION_MS;
+            lastTickMs[0] = System.currentTimeMillis();
+
+            for (int i = 0; i < segBars.length; i++) {
+                segBars[i].setProgress(i < curIdx[0] ? 1000 : 0);
+            }
+
+            uName.setText(st.name);
+            String unamePart = TextUtils.isEmpty(st.username) ? "" : ("@" + st.username + " • ");
+            uMeta.setText(unamePart + DetorStoriesManager.formatTimeAgo(st.createdAt));
+
+            // Tap name to open user's DM / Telegram profile
+            uCol.setOnClickListener(v -> {
+                if (!TextUtils.isEmpty(st.username)) {
+                    dialog.dismiss();
+                    Browser.openUrl(ctx, "https://t.me/" + st.username);
+                } else if (st.userId > 0 && st.userId != selfId && LaunchActivity.getLastFragment() != null) {
+                    dialog.dismiss();
+                    LaunchActivity.getLastFragment().presentFragment(ChatActivity.of(st.userId));
+                }
+            });
+
+            if (TextUtils.isEmpty(st.caption)) {
+                capTv.setVisibility(View.GONE);
+            } else {
+                capTv.setVisibility(View.VISIBLE);
+                capTv.setText(st.caption);
+            }
+
+            DetorStoriesManager.markStoryViewedAndNotify(account, st, selfId);
+            viewsTv.setText("👁 " + st.viewsCount + " views  •  Hold to pause • Swipe down to close");
+
+            saveBtn.setOnClickListener(v -> saveStoryToGalleryAsync(ctx, st));
+
+            boolean isOwner = (st.userId == selfId);
+            addMoreBtn.setVisibility(isOwner ? View.VISIBLE : View.GONE);
+            addMoreBtn.setOnClickListener(v -> {
+                dialog.dismiss();
+                showMediaPickerForStory(ctx, account, onMutated);
+            });
+
+            delBtn.setVisibility(isOwner ? View.VISIBLE : View.GONE);
+            delBtn.setOnClickListener(v -> {
+                isPaused[0] = true;
+                new AlertDialog.Builder(ctx)
+                        .setTitle("Delete Story?")
+                        .setMessage("Remove this story from DetorGram?")
+                        .setPositiveButton("Delete", (d, w) -> DetorStoriesManager.deleteStoryAsync(account, st.id, selfId, (ok, msg) -> {
+                            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
+                            if (ok) {
+                                dialog.dismiss();
+                                if (onMutated != null) onMutated.run();
+                            } else {
+                                isPaused[0] = false;
+                            }
+                        }))
+                        .setNegativeButton("Cancel", (d, w) -> isPaused[0] = false)
+                        .setOnCancelListener(d -> isPaused[0] = false)
+                        .show();
+            });
+
+            spinner.setVisibility(View.VISIBLE);
+            try { videoView.stopPlayback(); } catch (Throwable ignored) {}
+
+            if ("video".equals(st.mediaType)) {
+                photoView.setVisibility(View.GONE);
+                videoView.setVisibility(View.VISIBLE);
+                videoView.setVideoURI(Uri.parse(st.mediaUrl));
+                videoView.setOnPreparedListener(mp -> {
+                    spinner.setVisibility(View.GONE);
+                    mp.setLooping(false);
+                    videoView.start();
+                });
+                videoView.setOnCompletionListener(mp -> {
+                    if (isClosed[0]) return;
+                    if (curIdx[0] < list.size() - 1) {
+                        curIdx[0]++;
+                        showCurrent[0].run();
+                    } else {
+                        dialog.dismiss();
+                    }
+                });
+                videoView.setOnErrorListener((mp, what, extra) -> {
+                    spinner.setVisibility(View.GONE);
+                    Toast.makeText(ctx, "Video playback error", Toast.LENGTH_SHORT).show();
+                    return true;
+                });
+            } else {
+                videoView.setVisibility(View.GONE);
+                photoView.setVisibility(View.VISIBLE);
+                photoView.setImageDrawable(null);
+                DetorStoriesManager.loadBitmapAsync(st.mediaUrl, bmp -> {
+                    spinner.setVisibility(View.GONE);
+                    lastTickMs[0] = System.currentTimeMillis();
+                    if (bmp != null) photoView.setImageBitmap(bmp);
+                });
+            }
+        };
+
+        // Gestures: Tap Left/Right to navigate, Hold to Pause, Swipe Down to Close
+        final float[] downX = {0f};
+        final float[] downY = {0f};
+        final long[] downTime = {0L};
+        final boolean[] holdTriggered = {false};
+
+        final Runnable holdRunnable = () -> {
+            holdTriggered[0] = true;
+            isPaused[0] = true;
+            topWrap.animate().alpha(0f).setDuration(150).start();
+            botWrap.animate().alpha(0f).setDuration(150).start();
+            try { if (videoView.isPlaying()) videoView.pause(); } catch (Throwable ignored) {}
+        };
+
+        root.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX[0] = ev.getX();
+                    downY[0] = ev.getY();
+                    downTime[0] = System.currentTimeMillis();
+                    holdTriggered[0] = false;
+                    timerHandler.postDelayed(holdRunnable, 220);
+                    return true;
+
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = ev.getY() - downY[0];
+                    if (dy > AndroidUtilities.dp(24)) {
+                        timerHandler.removeCallbacks(holdRunnable);
+                        root.setTranslationY(Math.max(0f, dy));
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    timerHandler.removeCallbacks(holdRunnable);
+                    float dy = ev.getY() - downY[0];
+                    if (dy > AndroidUtilities.dp(120)) {
+                        dialog.dismiss();
+                        return true;
+                    }
+                    if (root.getTranslationY() != 0f) {
+                        root.animate().translationY(0f).setDuration(150).start();
+                        return true;
+                    }
+                    if (holdTriggered[0]) {
+                        holdTriggered[0] = false;
+                        isPaused[0] = false;
+                        lastTickMs[0] = System.currentTimeMillis();
+                        topWrap.animate().alpha(1f).setDuration(150).start();
+                        botWrap.animate().alpha(1f).setDuration(150).start();
+                        try {
+                            if ("video".equals(list.get(curIdx[0]).mediaType)) videoView.start();
+                        } catch (Throwable ignored) {}
+                        return true;
+                    }
+                    if (ev.getActionMasked() == MotionEvent.ACTION_UP && (System.currentTimeMillis() - downTime[0] < 350)) {
+                        float x = ev.getX();
+                        if (x < root.getWidth() * 0.30f) {
+                            if (curIdx[0] > 0) {
+                                curIdx[0]--;
+                                showCurrent[0].run();
+                            }
+                        } else {
+                            if (curIdx[0] < list.size() - 1) {
+                                curIdx[0]++;
+                                showCurrent[0].run();
+                            } else {
+                                dialog.dismiss();
+                            }
+                        }
+                    }
+                    return true;
+            }
+            return true;
+        });
+
+        dialog.setOnDismissListener(d -> {
+            isClosed[0] = true;
+            timerHandler.removeCallbacksAndMessages(null);
+            try { videoView.stopPlayback(); } catch (Throwable ignored) {}
+        });
+        dialog.setContentView(root);
+        showCurrent[0].run();
+        timerHandler.postDelayed(tickRunnable[0], 33);
+        dialog.show();
+    }
+
+    private static void saveStoryToGalleryAsync(final Context ctx, final DetorStoriesManager.StoryItem st) {
+        if (ctx == null || st == null || TextUtils.isEmpty(st.mediaUrl)) return;
+        Toast.makeText(ctx, "Saving story to gallery...", Toast.LENGTH_SHORT).show();
+        Utilities.globalQueue.postRunnable(() -> {
+            HttpURLConnection conn = null;
+            try {
+                boolean isVid = "video".equals(st.mediaType);
+                File baseDir = Environment.getExternalStoragePublicDirectory(
+                        isVid ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES
+                );
+                File dir = new File(baseDir, "DetorGram_Stories");
+                if (!dir.exists()) dir.mkdirs();
+                File out = new File(dir, "DetorStory_" + st.id + (isVid ? ".mp4" : ".jpg"));
+
+                conn = (HttpURLConnection) new URL(st.mediaUrl).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(25000);
+                conn.setRequestProperty("User-Agent", "DetorGram/" + DetorConfig.VERSION_NAME);
+                if (conn.getResponseCode() != 200) {
+                    AndroidUtilities.runOnUIThread(() -> Toast.makeText(ctx, "Download failed", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(out)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+                MediaScannerConnection.scanFile(ctx, new String[]{out.getAbsolutePath()}, null, null);
+                AndroidUtilities.runOnUIThread(() -> Toast.makeText(ctx, "Saved to " + dir.getName() + "!", Toast.LENGTH_SHORT).show());
+            } catch (Throwable t) {
+                AndroidUtilities.runOnUIThread(() -> Toast.makeText(ctx, "Save failed: " + t.getMessage(), Toast.LENGTH_SHORT).show());
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         });
     }
@@ -437,11 +1049,7 @@ public class DetorStoriesSheet {
         }
 
         View scrim = new View(ctx);
-        GradientDrawable sbg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x00000000, 0xCC000000}
-        );
-        scrim.setBackground(sbg);
+        scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x00000000, 0xCC000000}));
         card.addView(scrim, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 86, Gravity.BOTTOM));
 
         TextView badge = new TextView(ctx);
@@ -480,467 +1088,5 @@ public class DetorStoriesSheet {
         card.addView(info, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
         card.setOnClickListener(click);
         return card;
-    }
-
-    // ==================== VISUAL GALLERY PICKER FOR POSTING STORY ====================
-    private static class MediaEntry {
-        final long id;
-        final String path;
-        final boolean isVideo;
-        final long durSec;
-        MediaEntry(long id, String path, boolean isVideo, long durSec) {
-            this.id = id;
-            this.path = path;
-            this.isVideo = isVideo;
-            this.durSec = durSec;
-        }
-    }
-
-    public static void showMediaPickerForStory(final Context ctx, final int account, final Runnable onPosted) {
-        if (ctx == null) return;
-
-        final LinearLayout container = new LinearLayout(ctx);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(16));
-
-        TextView title = new TextView(ctx);
-        title.setText("Post to DetorGram Stories");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-        title.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), AndroidUtilities.dp(8));
-        container.addView(title);
-
-        LinearLayout tabRow = new LinearLayout(ctx);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.bottomMargin = AndroidUtilities.dp(10);
-        tabRow.setLayoutParams(tlp);
-
-        final TextView tabPhotos = new TextView(ctx);
-        final TextView tabVideos = new TextView(ctx);
-        tabPhotos.setText("Photos");
-        tabVideos.setText("Videos (<14 MB)");
-        tabPhotos.setGravity(Gravity.CENTER);
-        tabVideos.setGravity(Gravity.CENTER);
-        tabPhotos.setPadding(0, AndroidUtilities.dp(9), 0, AndroidUtilities.dp(9));
-        tabVideos.setPadding(0, AndroidUtilities.dp(9), 0, AndroidUtilities.dp(9));
-        tabPhotos.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        tabVideos.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-
-        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        l1.rightMargin = AndroidUtilities.dp(6);
-        tabRow.addView(tabPhotos, l1);
-        tabRow.addView(tabVideos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        container.addView(tabRow);
-
-        ScrollView scroll = new ScrollView(ctx);
-        final LinearLayout grid = new LinearLayout(ctx);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(grid, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        int maxH = Math.min(AndroidUtilities.dp(440), (int) (AndroidUtilities.displaySize.y * 0.60f));
-        container.addView(scroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, maxH));
-
-        BottomSheet.Builder b = new BottomSheet.Builder(ctx);
-        b.setCustomView(container);
-        final BottomSheet pickerSheet = b.create();
-
-        Runnable[] renderTab = new Runnable[1];
-        final boolean[] showVideos = {false};
-
-        renderTab[0] = () -> {
-            styleTab(tabPhotos, !showVideos[0]);
-            styleTab(tabVideos, showVideos[0]);
-            grid.removeAllViews();
-
-            List<MediaEntry> items = queryGalleryMedia(ctx, showVideos[0]);
-            if (items.isEmpty()) {
-                TextView empty = new TextView(ctx);
-                empty.setText(showVideos[0] ? "No videos found (allow Media permission)" : "No photos found (allow Media permission)");
-                empty.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
-                empty.setGravity(Gravity.CENTER);
-                empty.setPadding(0, AndroidUtilities.dp(40), 0, AndroidUtilities.dp(40));
-                grid.addView(empty);
-                return;
-            }
-
-            int cols = 3;
-            int gap = AndroidUtilities.dp(6);
-            int tileSize = Math.max(AndroidUtilities.dp(90), (AndroidUtilities.displaySize.x - AndroidUtilities.dp(48) - gap * 2) / cols);
-
-            for (int i = 0; i < items.size(); i += cols) {
-                LinearLayout row = new LinearLayout(ctx);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tileSize);
-                rlp.bottomMargin = gap;
-                row.setLayoutParams(rlp);
-
-                for (int c = 0; c < cols; c++) {
-                    int idx = i + c;
-                    if (idx >= items.size()) {
-                        View sp = new View(ctx);
-                        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, tileSize, 1f);
-                        if (c < cols - 1) slp.rightMargin = gap;
-                        row.addView(sp, slp);
-                        continue;
-                    }
-                    final MediaEntry entry = items.get(idx);
-                    FrameLayout tile = new FrameLayout(ctx);
-                    tile.setBackgroundColor(Theme.isCurrentThemeDark() ? 0xFF1F2636 : 0xFFE8ECF2);
-                    tile.setClipToOutline(true);
-                    tile.setOutlineProvider(new ViewOutlineProvider() {
-                        @Override
-                        public void getOutline(View view, Outline outline) {
-                            outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), AndroidUtilities.dp(10));
-                        }
-                    });
-                    ScaleStateListAnimator.apply(tile);
-
-                    ImageView thumb = new ImageView(ctx);
-                    thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    tile.addView(thumb, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-
-                    if (entry.isVideo) {
-                        TextView db = new TextView(ctx);
-                        db.setText(String.format(Locale.US, "%d:%02d", entry.durSec / 60L, entry.durSec % 60L));
-                        db.setTextColor(Color.WHITE);
-                        db.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10);
-                        db.setTypeface(Typeface.DEFAULT_BOLD);
-                        db.setPadding(AndroidUtilities.dp(5), AndroidUtilities.dp(2), AndroidUtilities.dp(5), AndroidUtilities.dp(2));
-                        GradientDrawable dbg = new GradientDrawable();
-                        dbg.setCornerRadius(AndroidUtilities.dp(6));
-                        dbg.setColor(0xAA000000);
-                        db.setBackground(dbg);
-                        tile.addView(db, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
-                                Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 5, 5));
-                    }
-
-                    Utilities.globalQueue.postRunnable(() -> {
-                        Bitmap bmp = loadGalleryThumb(ctx, entry);
-                        if (bmp != null) {
-                            AndroidUtilities.runOnUIThread(() -> thumb.setImageBitmap(bmp));
-                        }
-                    });
-
-                    tile.setOnClickListener(v -> {
-                        pickerSheet.dismiss();
-                        showCaptionAndConfirmUpload(ctx, account, entry, onPosted);
-                    });
-
-                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, tileSize, 1f);
-                    if (c < cols - 1) ilp.rightMargin = gap;
-                    row.addView(tile, ilp);
-                }
-                grid.addView(row);
-            }
-        };
-
-        tabPhotos.setOnClickListener(v -> { showVideos[0] = false; renderTab[0].run(); });
-        tabVideos.setOnClickListener(v -> { showVideos[0] = true; renderTab[0].run(); });
-
-        renderTab[0].run();
-        pickerSheet.show();
-    }
-
-    private static void showCaptionAndConfirmUpload(final Context ctx, final int account, final MediaEntry entry, final Runnable onPosted) {
-        LinearLayout box = new LinearLayout(ctx);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), 0);
-
-        EditText etCap = new EditText(ctx);
-        etCap.setHint("Add a caption (optional)...");
-        etCap.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-        etCap.setHintTextColor(Theme.getColor(Theme.key_dialogTextGray3));
-        box.addView(etCap);
-
-        new AlertDialog.Builder(ctx)
-                .setTitle("Post " + (entry.isVideo ? "Video" : "Photo") + " Story (24h)")
-                .setView(box)
-                .setPositiveButton("Post Story", (d, w) -> {
-                    Toast.makeText(ctx, "Uploading story...", Toast.LENGTH_SHORT).show();
-                    DetorStoriesManager.uploadStoryAsync(account, new File(entry.path), entry.isVideo,
-                            etCap.getText().toString(), (ok, msg) -> {
-                                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
-                                if (ok && onPosted != null) onPosted.run();
-                            });
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    // ==================== FULL-SCREEN STORY VIEWER ====================
-    private static void showFullScreenViewer(final Context ctx, final int account, final List<DetorStoriesManager.StoryItem> list, final int startIndex, final Runnable onMutated) {
-        if (ctx == null || list == null || list.isEmpty()) return;
-
-        final Dialog dialog = new Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-        final FrameLayout root = new FrameLayout(ctx);
-        root.setBackgroundColor(Color.BLACK);
-
-        final ImageView photoView = new ImageView(ctx);
-        photoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        root.addView(photoView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-
-        final VideoView videoView = new VideoView(ctx);
-        root.addView(videoView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
-
-        final ProgressBar spinner = new ProgressBar(ctx);
-        root.addView(spinner, LayoutHelper.createFrame(38, 38, Gravity.CENTER));
-
-        LinearLayout topWrap = new LinearLayout(ctx);
-        topWrap.setOrientation(LinearLayout.VERTICAL);
-        topWrap.setPadding(AndroidUtilities.dp(12), AndroidUtilities.statusBarHeight + AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(12));
-        GradientDrawable tScrim = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xBB000000, 0x00000000});
-        topWrap.setBackground(tScrim);
-
-        final LinearLayout segRow = new LinearLayout(ctx);
-        segRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(3));
-        segLp.bottomMargin = AndroidUtilities.dp(10);
-        topWrap.addView(segRow, segLp);
-
-        LinearLayout userRow = new LinearLayout(ctx);
-        userRow.setOrientation(LinearLayout.HORIZONTAL);
-        userRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        final TextView uName = new TextView(ctx);
-        uName.setTextColor(Color.WHITE);
-        uName.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        uName.setTypeface(Typeface.DEFAULT_BOLD);
-
-        final TextView uMeta = new TextView(ctx);
-        uMeta.setTextColor(0xCCFFFFFF);
-        uMeta.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
-
-        LinearLayout uCol = new LinearLayout(ctx);
-        uCol.setOrientation(LinearLayout.VERTICAL);
-        uCol.addView(uName);
-        uCol.addView(uMeta);
-        userRow.addView(uCol, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
-
-        final TextView addMoreBtn = new TextView(ctx);
-        addMoreBtn.setText("+ Add");
-        addMoreBtn.setTextColor(0xFF4FC3F7);
-        addMoreBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-        addMoreBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        addMoreBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
-        userRow.addView(addMoreBtn);
-
-        final TextView delBtn = new TextView(ctx);
-        delBtn.setText("Delete");
-        delBtn.setTextColor(0xFFFF8A80);
-        delBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-        delBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        delBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
-        userRow.addView(delBtn);
-
-        TextView closeBtn = new TextView(ctx);
-        closeBtn.setText("✕");
-        closeBtn.setTextColor(Color.WHITE);
-        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        closeBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(6), AndroidUtilities.dp(4));
-        closeBtn.setOnClickListener(v -> dialog.dismiss());
-        userRow.addView(closeBtn);
-
-        topWrap.addView(userRow);
-        root.addView(topWrap, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
-
-        LinearLayout botWrap = new LinearLayout(ctx);
-        botWrap.setOrientation(LinearLayout.VERTICAL);
-        botWrap.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(18), AndroidUtilities.dp(16), AndroidUtilities.dp(24));
-        GradientDrawable bScrim = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xCC000000, 0x00000000});
-        botWrap.setBackground(bScrim);
-
-        final TextView capTv = new TextView(ctx);
-        capTv.setTextColor(Color.WHITE);
-        capTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
-        capTv.setPadding(0, 0, 0, AndroidUtilities.dp(8));
-        botWrap.addView(capTv);
-
-        final TextView viewsTv = new TextView(ctx);
-        viewsTv.setTextColor(0xCCFFFFFF);
-        viewsTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        viewsTv.setTypeface(Typeface.DEFAULT_BOLD);
-        botWrap.addView(viewsTv);
-
-        root.addView(botWrap, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
-
-        final long selfId = UserConfig.getInstance(account).getClientUserId();
-        final int[] curIdx = {Math.max(0, Math.min(list.size() - 1, startIndex))};
-        final Runnable[] showCurrent = new Runnable[1];
-
-        showCurrent[0] = () -> {
-            if (curIdx[0] < 0 || curIdx[0] >= list.size()) {
-                dialog.dismiss();
-                return;
-            }
-            final DetorStoriesManager.StoryItem st = list.get(curIdx[0]);
-
-            segRow.removeAllViews();
-            for (int i = 0; i < list.size(); i++) {
-                View seg = new View(ctx);
-                GradientDrawable sg = new GradientDrawable();
-                sg.setCornerRadius(AndroidUtilities.dp(2));
-                sg.setColor(i <= curIdx[0] ? Color.WHITE : 0x55FFFFFF);
-                seg.setBackground(sg);
-                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, AndroidUtilities.dp(3), 1f);
-                if (i < list.size() - 1) slp.rightMargin = AndroidUtilities.dp(3);
-                segRow.addView(seg, slp);
-            }
-
-            uName.setText(st.name);
-            String unamePart = TextUtils.isEmpty(st.username) ? "" : ("@" + st.username + " • ");
-            uMeta.setText(unamePart + DetorStoriesManager.formatTimeAgo(st.createdAt));
-
-            if (TextUtils.isEmpty(st.caption)) {
-                capTv.setVisibility(View.GONE);
-            } else {
-                capTv.setVisibility(View.VISIBLE);
-                capTv.setText(st.caption);
-            }
-
-            DetorStoriesManager.markStoryViewedAndNotify(account, st, selfId);
-            viewsTv.setText("👁 " + st.viewsCount + " views  •  DetorGram Story");
-
-            boolean isOwner = (st.userId == selfId);
-            addMoreBtn.setVisibility(isOwner ? View.VISIBLE : View.GONE);
-            addMoreBtn.setOnClickListener(v -> {
-                dialog.dismiss();
-                showMediaPickerForStory(ctx, account, onMutated);
-            });
-
-            delBtn.setVisibility(isOwner ? View.VISIBLE : View.GONE);
-            delBtn.setOnClickListener(v -> new AlertDialog.Builder(ctx)
-                    .setTitle("Delete Story?")
-                    .setMessage("Remove this story from DetorGram?")
-                    .setPositiveButton("Delete", (d, w) -> DetorStoriesManager.deleteStoryAsync(account, st.id, selfId, (ok, msg) -> {
-                        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
-                        if (ok) {
-                            dialog.dismiss();
-                            if (onMutated != null) onMutated.run();
-                        }
-                    }))
-                    .setNegativeButton("Cancel", null)
-                    .show());
-
-            spinner.setVisibility(View.VISIBLE);
-            try { videoView.stopPlayback(); } catch (Throwable ignored) {}
-
-            if ("video".equals(st.mediaType)) {
-                photoView.setVisibility(View.GONE);
-                videoView.setVisibility(View.VISIBLE);
-                videoView.setVideoURI(Uri.parse(st.mediaUrl));
-                videoView.setOnPreparedListener(mp -> {
-                    spinner.setVisibility(View.GONE);
-                    mp.setLooping(true);
-                    videoView.start();
-                });
-                videoView.setOnErrorListener((mp, what, extra) -> {
-                    spinner.setVisibility(View.GONE);
-                    Toast.makeText(ctx, "Video playback error", Toast.LENGTH_SHORT).show();
-                    return true;
-                });
-            } else {
-                videoView.setVisibility(View.GONE);
-                photoView.setVisibility(View.VISIBLE);
-                photoView.setImageDrawable(null);
-                DetorStoriesManager.loadBitmapAsync(st.mediaUrl, bmp -> {
-                    spinner.setVisibility(View.GONE);
-                    if (bmp != null) photoView.setImageBitmap(bmp);
-                });
-            }
-        };
-
-        root.setOnTouchListener((v, ev) -> {
-            if (ev.getAction() == MotionEvent.ACTION_UP) {
-                float x = ev.getX();
-                if (x < root.getWidth() * 0.30f) {
-                    if (curIdx[0] > 0) {
-                        curIdx[0]--;
-                        showCurrent[0].run();
-                    }
-                } else {
-                    if (curIdx[0] < list.size() - 1) {
-                        curIdx[0]++;
-                        showCurrent[0].run();
-                    } else {
-                        dialog.dismiss();
-                    }
-                }
-                return true;
-            }
-            return true;
-        });
-
-        dialog.setOnDismissListener(d -> {
-            try { videoView.stopPlayback(); } catch (Throwable ignored) {}
-        });
-        dialog.setContentView(root);
-        showCurrent[0].run();
-        dialog.show();
-    }
-
-    private static void styleTab(TextView tv, boolean selected) {
-        tv.setTextColor(selected ? Color.WHITE : Theme.getColor(Theme.key_dialogTextBlack));
-        tv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(AndroidUtilities.dp(12));
-        bg.setColor(selected ? 0xFF6C3BFF : (Theme.isCurrentThemeDark() ? 0x1EFFFFFF : 0x12000000));
-        tv.setBackground(bg);
-    }
-
-    private static List<MediaEntry> queryGalleryMedia(Context ctx, boolean videos) {
-        List<MediaEntry> out = new ArrayList<>();
-        Cursor cur = null;
-        try {
-            if (videos) {
-                String[] proj = {MediaStore.Video.Media._ID, MediaStore.Video.Media.DATA, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE};
-                cur = ctx.getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, null, null, MediaStore.Video.Media.DATE_MODIFIED + " DESC");
-                while (cur != null && cur.moveToNext() && out.size() < 48) {
-                    long id = cur.getLong(0);
-                    String p = cur.getString(1);
-                    long dur = Math.max(0L, cur.getLong(2) / 1000L);
-                    long sz = cur.getLong(3);
-                    if (TextUtils.isEmpty(p) || !new File(p).exists()) continue;
-                    if (sz > 14L * 1024L * 1024L) continue;
-                    out.add(new MediaEntry(id, p, true, dur));
-                }
-            } else {
-                String[] proj = {MediaStore.Images.Media._ID, MediaStore.Images.Media.DATA};
-                cur = ctx.getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null, MediaStore.Images.Media.DATE_MODIFIED + " DESC");
-                while (cur != null && cur.moveToNext() && out.size() < 60) {
-                    long id = cur.getLong(0);
-                    String p = cur.getString(1);
-                    if (TextUtils.isEmpty(p) || !new File(p).exists()) continue;
-                    out.add(new MediaEntry(id, p, false, 0L));
-                }
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (cur != null) try { cur.close(); } catch (Throwable ignored) {}
-        }
-        return out;
-    }
-
-    private static Bitmap loadGalleryThumb(Context ctx, MediaEntry entry) {
-        if (Build.VERSION.SDK_INT >= 29) {
-            try {
-                Uri base = entry.isVideo ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                Uri uri = ContentUris.withAppendedId(base, entry.id);
-                Bitmap b = ctx.getContentResolver().loadThumbnail(uri, new Size(240, 240), null);
-                if (b != null) return b;
-            } catch (Throwable ignored) {}
-        }
-        try {
-            if (entry.isVideo) {
-                @SuppressWarnings("deprecation")
-                Bitmap b = ThumbnailUtils.createVideoThumbnail(entry.path, MediaStore.Images.Thumbnails.MINI_KIND);
-                if (b != null) return b;
-            } else {
-                @SuppressWarnings("deprecation")
-                Bitmap b = MediaStore.Images.Thumbnails.getThumbnail(ctx.getContentResolver(), entry.id, MediaStore.Images.Thumbnails.MINI_KIND, null);
-                if (b != null) return b;
-            }
-        } catch (Throwable ignored) {}
-        return null;
     }
 }

@@ -1,33 +1,28 @@
 package org.telegram.ui;
 
+import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.ContentUris;
 import android.content.Context;
+import android.content.Intent;
 import android.database.Cursor;
-import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Outline;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
-import android.media.ThumbnailUtils;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.TextUtils;
-import android.util.Size;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -42,11 +37,12 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DetorConfig;
 import org.telegram.messenger.DetorToolsEngine;
 import org.telegram.messenger.MessageObject;
-import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.messenger.browser.Browser;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
@@ -57,7 +53,9 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
@@ -70,6 +68,197 @@ public class DetorUiTools {
 
     public static final int OPTION_DETOR_EDIT_HISTORY = 9991;
     public static final int OPTION_DETOR_FREE_TRANSLATE = 9992;
+
+    public static final int REQ_PICK_VIDEO_CIRCLE = 9441;
+    public static final int REQ_PICK_STORY_MEDIA = 9442;
+    public static final int REQ_PICK_SOUNDBOARD_AUDIO = 9443;
+
+    // Pending ActivityResult targets
+    private static WeakReference<ChatActivity> pendingCircleChatRef = new WeakReference<>(null);
+    private static int pendingStoryAccount = 0;
+    private static Runnable pendingStoryOnPosted = null;
+    private static int pendingSbSlot = -1;
+    private static Runnable pendingSbOnDone = null;
+
+    // ==================== NATIVE ACTIVITY RESULT ROUTER ====================
+    public static boolean handleActivityResult(final Activity activity, int requestCode, int resultCode, Intent data) {
+        if (requestCode != REQ_PICK_VIDEO_CIRCLE
+                && requestCode != REQ_PICK_STORY_MEDIA
+                && requestCode != REQ_PICK_SOUNDBOARD_AUDIO) {
+            return false;
+        }
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            return true;
+        }
+        final Uri uri = data.getData();
+
+        if (requestCode == REQ_PICK_VIDEO_CIRCLE) {
+            final ChatActivity chat = pendingCircleChatRef.get();
+            pendingCircleChatRef = new WeakReference<>(null);
+            if (chat == null) return true;
+            toast(activity, "Preparing round video note...");
+            Utilities.globalQueue.postRunnable(() -> {
+                File local = copyUriToCacheFile(activity, uri, "detor_circle_", ".mp4");
+                if (local == null || !local.exists() || local.length() == 0) {
+                    AndroidUtilities.runOnUIThread(() -> toast(activity, "Could not read selected video"));
+                    return;
+                }
+                sendVideoAsCircleInternal(chat, local.getAbsolutePath());
+            });
+            return true;
+        }
+
+        if (requestCode == REQ_PICK_STORY_MEDIA) {
+            final int acc = pendingStoryAccount;
+            final Runnable onPosted = pendingStoryOnPosted;
+            pendingStoryOnPosted = null;
+            toast(activity, "Loading selected media...");
+            Utilities.globalQueue.postRunnable(() -> {
+                String mime = null;
+                try { mime = activity.getContentResolver().getType(uri); } catch (Throwable ignored) {}
+                String dispName = queryDisplayName(activity, uri);
+                boolean isVideo = (mime != null && mime.startsWith("video/"))
+                        || (dispName != null && (dispName.toLowerCase(Locale.US).endsWith(".mp4")
+                        || dispName.toLowerCase(Locale.US).endsWith(".mov")
+                        || dispName.toLowerCase(Locale.US).endsWith(".mkv")
+                        || dispName.toLowerCase(Locale.US).endsWith(".webm")));
+                String ext = isVideo ? ".mp4" : ".jpg";
+                File local = copyUriToCacheFile(activity, uri, "detor_story_", ext);
+                if (local == null || !local.exists() || local.length() == 0) {
+                    AndroidUtilities.runOnUIThread(() -> toast(activity, "Could not load selected media"));
+                    return;
+                }
+                final boolean finalIsVideo = isVideo;
+                AndroidUtilities.runOnUIThread(() ->
+                        DetorStoriesSheet.showPreviewAndPostDialog(activity, acc, local, finalIsVideo, onPosted)
+                );
+            });
+            return true;
+        }
+
+        if (requestCode == REQ_PICK_SOUNDBOARD_AUDIO) {
+            final int slot = pendingSbSlot;
+            final Runnable onDone = pendingSbOnDone;
+            pendingSbSlot = -1;
+            pendingSbOnDone = null;
+            if (slot < 0) return true;
+            Utilities.globalQueue.postRunnable(() -> {
+                String disp = queryDisplayName(activity, uri);
+                String ext = ".mp3";
+                if (!TextUtils.isEmpty(disp) && disp.contains(".")) {
+                    ext = disp.substring(disp.lastIndexOf('.'));
+                }
+                File dir = new File(activity.getFilesDir(), "detor_soundboard");
+                if (!dir.exists()) dir.mkdirs();
+                File dest = new File(dir, "pad_" + slot + ext);
+                boolean ok = copyUriToFile(activity, uri, dest);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (ok) {
+                        DetorConfig.setSoundboardPath(slot, dest.getAbsolutePath());
+                        DetorConfig.setSoundboardName(slot, shortName(TextUtils.isEmpty(disp) ? ("Pad " + (slot + 1)) : disp));
+                        toast(activity, "Assigned to Pad " + (slot + 1));
+                        if (onDone != null) onDone.run();
+                    } else {
+                        toast(activity, "Failed to import audio clip");
+                    }
+                });
+            });
+            return true;
+        }
+
+        return true;
+    }
+
+    public static void launchStoryGalleryPicker(Context ctx, int account, Runnable onPosted) {
+        if (!(ctx instanceof Activity)) {
+            toast(ctx, "Cannot open gallery right now");
+            return;
+        }
+        pendingStoryAccount = account;
+        pendingStoryOnPosted = onPosted;
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+            ((Activity) ctx).startActivityForResult(Intent.createChooser(intent, "Select Photo or Video for Story"), REQ_PICK_STORY_MEDIA);
+        } catch (Throwable t) {
+            try {
+                Intent fallback = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                fallback.setType("image/* video/*");
+                ((Activity) ctx).startActivityForResult(fallback, REQ_PICK_STORY_MEDIA);
+            } catch (Throwable t2) {
+                toast(ctx, "Gallery app not available");
+            }
+        }
+    }
+
+    public static void launchSoundboardAudioPicker(Context ctx, int slot, Runnable onDone) {
+        if (!(ctx instanceof Activity)) return;
+        pendingSbSlot = slot;
+        pendingSbOnDone = onDone;
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("audio/*");
+            ((Activity) ctx).startActivityForResult(Intent.createChooser(intent, "Pick Audio Clip for Pad " + (slot + 1)), REQ_PICK_SOUNDBOARD_AUDIO);
+        } catch (Throwable t) {
+            toast(ctx, "No audio picker found");
+        }
+    }
+
+    private static File copyUriToCacheFile(Context ctx, Uri uri, String prefix, String ext) {
+        File cacheDir = new File(ctx.getCacheDir(), "detor_media");
+        if (!cacheDir.exists()) cacheDir.mkdirs();
+        // Clean old temp files older than 1 hour
+        try {
+            long cutoff = System.currentTimeMillis() - 3600_000L;
+            File[] existing = cacheDir.listFiles();
+            if (existing != null) {
+                for (File f : existing) {
+                    if (f.lastModified() < cutoff) f.delete();
+                }
+            }
+        } catch (Throwable ignored) {}
+        File out = new File(cacheDir, prefix + System.currentTimeMillis() + ext);
+        return copyUriToFile(ctx, uri, out) ? out : null;
+    }
+
+    private static boolean copyUriToFile(Context ctx, Uri uri, File dest) {
+        InputStream is = null;
+        FileOutputStream fos = null;
+        try {
+            is = ctx.getContentResolver().openInputStream(uri);
+            if (is == null) return false;
+            fos = new FileOutputStream(dest);
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                fos.write(buf, 0, n);
+            }
+            fos.flush();
+            return dest.exists() && dest.length() > 0;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try { if (is != null) is.close(); } catch (Throwable ignored) {}
+            try { if (fos != null) fos.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static String queryDisplayName(Context ctx, Uri uri) {
+        Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                return c.getString(0);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+        }
+        return null;
+    }
 
     // ==================== NATIVE VECTOR ICON BADGE HELPER ====================
     public static ImageView makeVectorBadge(Context ctx, int drawableRes, int cTop, int cBottom, int sizeDp, int padDp) {
@@ -285,276 +474,97 @@ public class DetorUiTools {
         }
     }
 
-    // ==================== 4. VISUAL 3-COLUMN VIDEO GALLERY -> ROUND CIRCLE ====================
-    private static class VideoItem {
-        final long id;
-        final String path;
-        final long durSec;
-        VideoItem(long id, String path, long durSec) {
-            this.id = id;
-            this.path = path;
-            this.durSec = durSec;
-        }
-    }
-
+    // ==================== 4. REAL SYSTEM VIDEO GALLERY -> ROUND VIDEO CIRCLE ====================
     public static void showVideoToCirclePicker(final ChatActivity chat) {
         if (chat == null || chat.getParentActivity() == null) return;
+        Activity act = chat.getParentActivity();
+        pendingCircleChatRef = new WeakReference<>(chat);
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("video/*");
+            act.startActivityForResult(Intent.createChooser(intent, "Select Video for Round Circle"), REQ_PICK_VIDEO_CIRCLE);
+        } catch (Throwable t) {
+            try {
+                Intent fallback = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
+                fallback.setType("video/*");
+                act.startActivityForResult(fallback, REQ_PICK_VIDEO_CIRCLE);
+            } catch (Throwable t2) {
+                toast(act, "Gallery app not available");
+            }
+        }
+    }
+
+    private static void sendVideoAsCircleInternal(final ChatActivity chat, final String videoPath) {
         final Context ctx = chat.getParentActivity();
-        final List<VideoItem> videos = new ArrayList<>();
-
-        Cursor cur = null;
+        final int acc = chat.getCurrentAccount();
+        final long did = chat.getDialogId();
         try {
-            String[] proj = {
-                    MediaStore.Video.Media._ID,
-                    MediaStore.Video.Media.DATA,
-                    MediaStore.Video.Media.DURATION
-            };
-            cur = ctx.getContentResolver().query(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    proj, null, null, MediaStore.Video.Media.DATE_MODIFIED + " DESC"
-            );
-            while (cur != null && cur.moveToNext() && videos.size() < 60) {
-                long vid = cur.getLong(0);
-                String p = cur.getString(1);
-                long dur = Math.max(0L, cur.getLong(2) / 1000L);
-                if (TextUtils.isEmpty(p) || !new File(p).exists()) continue;
-                videos.add(new VideoItem(vid, p, dur));
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (cur != null) try { cur.close(); } catch (Throwable ignored) {}
-        }
+            MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+            mmr.setDataSource(videoPath);
+            int w = parseInt(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), 480);
+            int h = parseInt(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT), 480);
+            long durMs = parseLong(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION), 5000L);
+            if (durMs <= 0) durMs = 5000L;
+            int rot = parseInt(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION), 0);
+            mmr.release();
 
-        if (videos.isEmpty()) {
-            toast(ctx, "No gallery videos found (allow Media permission)");
-            return;
-        }
+            long targetMs = Math.min(durMs, 59_000L);
+            final VideoEditedInfo info = new VideoEditedInfo();
+            setFieldSafe(info, "originalPath", videoPath);
+            setFieldSafe(info, "originalWidth", w);
+            setFieldSafe(info, "originalHeight", h);
+            setFieldSafe(info, "resultWidth", 384);
+            setFieldSafe(info, "resultHeight", 384);
+            setFieldSafe(info, "rotationValue", rot);
+            setFieldSafe(info, "roundVideo", true);
+            setFieldSafe(info, "startTime", durMs > 59_000L ? 0L : -1L);
+            setFieldSafe(info, "endTime", durMs > 59_000L ? 59_000_000L : -1L);
+            setFieldSafe(info, "estimatedDuration", targetMs);
+            setFieldSafe(info, "originalDuration", durMs * 1000L);
+            setFieldSafe(info, "estimatedSize", Math.max(64 * 1024L, new File(videoPath).length()));
+            setFieldSafe(info, "bitrate", 1000000);
+            setFieldSafe(info, "framerate", 30);
+            setFieldSafe(info, "muted", false);
+            setFieldSafe(info, "account", acc);
 
-        LinearLayout container = new LinearLayout(ctx);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(16));
-
-        // Header
-        LinearLayout head = new LinearLayout(ctx);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), AndroidUtilities.dp(10));
-        head.addView(makeVectorBadge(ctx, R.drawable.msg_video, 0xFFEC407A, 0xFFC2185B, 34, 7),
-                LayoutHelper.createLinear(34, 34, Gravity.CENTER_VERTICAL, 0, 0, 10, 0));
-
-        LinearLayout hCol = new LinearLayout(ctx);
-        hCol.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(ctx);
-        title.setText("Video Gallery -> Round Circle");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-        hCol.addView(title);
-
-        TextView sub = new TextView(ctx);
-        sub.setText("Tap any video thumbnail to send as round circle (max 59s)");
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
-        sub.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
-        hCol.addView(sub);
-        head.addView(hCol, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
-        container.addView(head);
-
-        ScrollView scroll = new ScrollView(ctx);
-        scroll.setVerticalScrollBarEnabled(true);
-        LinearLayout grid = new LinearLayout(ctx);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(grid, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        int maxGridHeight = Math.min(AndroidUtilities.dp(460), (int) (AndroidUtilities.displaySize.y * 0.62f));
-        container.addView(scroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, maxGridHeight));
-
-        BottomSheet.Builder b = new BottomSheet.Builder(ctx);
-        b.setCustomView(container);
-        final BottomSheet sheet = b.create();
-
-        int cols = 3;
-        int gap = AndroidUtilities.dp(6);
-        int tileSize = Math.max(AndroidUtilities.dp(92), (AndroidUtilities.displaySize.x - AndroidUtilities.dp(48) - gap * 2) / cols);
-
-        for (int i = 0; i < videos.size(); i += cols) {
-            LinearLayout row = new LinearLayout(ctx);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tileSize);
-            rlp.bottomMargin = gap;
-            row.setLayoutParams(rlp);
-
-            for (int c = 0; c < cols; c++) {
-                int idx = i + c;
-                if (idx >= videos.size()) {
-                    View spacer = new View(ctx);
-                    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, tileSize, 1f);
-                    if (c < cols - 1) slp.rightMargin = gap;
-                    row.addView(spacer, slp);
-                    continue;
+            AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    SendMessagesHelper.prepareSendingVideo(
+                            AccountInstance.getInstance(acc),
+                            videoPath,
+                            info,
+                            (String) null,
+                            (TLRPC.Photo) null,
+                            did,
+                            (MessageObject) null,
+                            (MessageObject) null,
+                            (TL_stories.StoryItem) null,
+                            (ChatActivity.ReplyQuote) null,
+                            (ArrayList<TLRPC.MessageEntity>) null,
+                            0,
+                            (MessageObject) null,
+                            true,
+                            0,
+                            0,
+                            false,
+                            false,
+                            (CharSequence) null,
+                            (SendMessagesHelper.SendMessageChatArguments) null,
+                            0L,
+                            0L
+                    );
+                    toast(ctx, "Converting & sending Round Video Note...");
+                } catch (Throwable t) {
+                    toast(ctx, "Send failed: " + t.getMessage());
                 }
-                final VideoItem item = videos.get(idx);
-
-                FrameLayout tile = new FrameLayout(ctx);
-                tile.setBackgroundColor(Theme.isCurrentThemeDark() ? 0xFF1F2636 : 0xFFE8ECF2);
-                tile.setClipToOutline(true);
-                tile.setOutlineProvider(new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), AndroidUtilities.dp(12));
-                    }
-                });
-                ScaleStateListAnimator.apply(tile);
-
-                final ImageView thumb = new ImageView(ctx);
-                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                tile.addView(thumb, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-
-                // Subtle center icon placeholder until thumbnail loads
-                final ImageView ph = new ImageView(ctx);
-                ph.setImageResource(R.drawable.msg_video);
-                ph.setColorFilter(new PorterDuffColorFilter(0x55FFFFFF, PorterDuff.Mode.SRC_IN));
-                tile.addView(ph, LayoutHelper.createFrame(28, 28, Gravity.CENTER));
-
-                // Duration badge
-                TextView durBadge = new TextView(ctx);
-                durBadge.setText(formatDuration(item.durSec));
-                durBadge.setTextColor(Color.WHITE);
-                durBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
-                durBadge.setTypeface(Typeface.DEFAULT_BOLD);
-                durBadge.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(6), AndroidUtilities.dp(2));
-                GradientDrawable dbg = new GradientDrawable();
-                dbg.setCornerRadius(AndroidUtilities.dp(7));
-                dbg.setColor(0xAA000000);
-                durBadge.setBackground(dbg);
-                tile.addView(durBadge, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
-                        Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 6, 6));
-
-                // Load real thumbnail asynchronously
-                Utilities.globalQueue.postRunnable(() -> {
-                    final Bitmap bmp = loadVideoThumb(ctx, item.id, item.path);
-                    if (bmp != null) {
-                        AndroidUtilities.runOnUIThread(() -> {
-                            thumb.setImageBitmap(bmp);
-                            ph.setVisibility(View.GONE);
-                        });
-                    }
-                });
-
-                tile.setOnClickListener(v -> {
-                    sheet.dismiss();
-                    sendVideoAsCircle(chat, item.path);
-                });
-
-                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, tileSize, 1f);
-                if (c < cols - 1) tlp.rightMargin = gap;
-                row.addView(tile, tlp);
-            }
-            grid.addView(row);
+            });
+        } catch (Throwable t) {
+            AndroidUtilities.runOnUIThread(() -> toast(ctx, "Video read failed: " + t.getMessage()));
         }
-
-        sheet.show();
     }
 
-    private static String formatDuration(long sec) {
-        long m = sec / 60L;
-        long s = sec % 60L;
-        return String.format(Locale.US, "%d:%02d", m, s);
-    }
-
-    private static Bitmap loadVideoThumb(Context ctx, long videoId, String path) {
-        if (Build.VERSION.SDK_INT >= 29) {
-            try {
-                Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, videoId);
-                Bitmap b = ctx.getContentResolver().loadThumbnail(uri, new Size(256, 256), null);
-                if (b != null) return b;
-            } catch (Throwable ignored) {}
-        }
-        try {
-            @SuppressWarnings("deprecation")
-            Bitmap b = MediaStore.Video.Thumbnails.getThumbnail(
-                    ctx.getContentResolver(), videoId, MediaStore.Video.Thumbnails.MINI_KIND, null);
-            if (b != null) return b;
-        } catch (Throwable ignored) {}
-        try {
-            @SuppressWarnings("deprecation")
-            Bitmap b = ThumbnailUtils.createVideoThumbnail(path, MediaStore.Images.Thumbnails.MINI_KIND);
-            if (b != null) return b;
-        } catch (Throwable ignored) {}
-        return null;
-    }
-
-    private static void sendVideoAsCircle(ChatActivity chat, String videoPath) {
-        Context ctx = chat.getParentActivity();
-        int acc = chat.getCurrentAccount();
-        long did = chat.getDialogId();
-        Utilities.globalQueue.postRunnable(() -> {
-            try {
-                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-                mmr.setDataSource(videoPath);
-                int w = parseInt(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), 480);
-                int h = parseInt(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT), 480);
-                long durMs = parseLong(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION), 5000L);
-                if (durMs <= 0) durMs = 5000L;
-                int rot = parseInt(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION), 0);
-                mmr.release();
-
-                VideoEditedInfo info = new VideoEditedInfo();
-                setFieldSafe(info, "originalPath", videoPath);
-                setFieldSafe(info, "originalWidth", w);
-                setFieldSafe(info, "originalHeight", h);
-                setFieldSafe(info, "resultWidth", 384);
-                setFieldSafe(info, "resultHeight", 384);
-                setFieldSafe(info, "rotationValue", rot);
-                setFieldSafe(info, "roundVideo", true);
-                setFieldSafe(info, "startTime", 0L);
-                setFieldSafe(info, "endTime", Math.min(durMs, 59_000L) * 1000L);
-                setFieldSafe(info, "estimatedDuration", Math.min(durMs, 59_000L));
-                setFieldSafe(info, "bitrate", 1000000);
-                setFieldSafe(info, "framerate", 30);
-
-                AccountInstance ai = AccountInstance.getInstance(acc);
-                boolean sent = false;
-                for (Method m : SendMessagesHelper.class.getDeclaredMethods()) {
-                    if (!m.getName().equals("prepareSendingVideo")) continue;
-                    Class<?>[] p = m.getParameterTypes();
-                    if (p.length >= 6 && p[0] == AccountInstance.class && p[1] == String.class) {
-                        m.setAccessible(true);
-                        Object[] args = new Object[p.length];
-                        args[0] = ai;
-                        args[1] = videoPath;
-                        boolean veiSet = false;
-                        for (int i = 2; i < p.length; i++) {
-                            if (p[i] == VideoEditedInfo.class && !veiSet) {
-                                args[i] = info;
-                                veiSet = true;
-                            } else if (p[i] == long.class && i <= 5) {
-                                args[i] = did;
-                            } else if (p[i] == long.class) {
-                                args[i] = 0L;
-                            } else if (p[i] == boolean.class) {
-                                args[i] = (i == p.length - 4);
-                            } else if (p[i] == int.class) {
-                                args[i] = 0;
-                            } else {
-                                args[i] = null;
-                            }
-                        }
-                        if (veiSet) {
-                            m.invoke(null, args);
-                            sent = true;
-                            break;
-                        }
-                    }
-                }
-                final boolean ok = sent;
-                AndroidUtilities.runOnUIThread(() -> toast(ctx, ok ? "Converting & sending Round Video Note..." : "Could not send video note"));
-            } catch (Throwable t) {
-                AndroidUtilities.runOnUIThread(() -> toast(ctx, "Video conversion failed"));
-            }
-        });
-    }
-
-    // ==================== 5. SOUNDBOARD AUDIO PICKER ====================
+    // ==================== 5. SOUNDBOARD AUDIO PICKER (SYSTEM BROWSE + QUICK LIST) ====================
     public static void showSoundboardAssignPicker(final Context ctx, final int slot, final Runnable onDone) {
         final List<String> names = new ArrayList<>();
         final List<String> paths = new ArrayList<>();
@@ -577,48 +587,24 @@ public class DetorUiTools {
             if (cur != null) try { cur.close(); } catch (Throwable ignored) {}
         }
 
-        if (paths.isEmpty()) {
-            EditText et = new EditText(ctx);
-            et.setHint("/sdcard/Download/meme.mp3");
-            et.setText(DetorConfig.getSoundboardPath(slot));
-            new AlertDialog.Builder(ctx)
-                    .setTitle("Assign Audio Path to Pad " + (slot + 1))
-                    .setView(et)
-                    .setPositiveButton("Save", (d, w) -> {
-                        String p = et.getText().toString().trim();
-                        if (!p.isEmpty() && new File(p).exists()) {
-                            DetorConfig.setSoundboardPath(slot, p);
-                            DetorConfig.setSoundboardName(slot, shortName(new File(p).getName()));
-                            toast(ctx, "Pad " + (slot + 1) + " assigned!");
-                            if (onDone != null) onDone.run();
-                        } else {
-                            toast(ctx, "File not found");
-                        }
-                    })
-                    .setNeutralButton("Clear Pad", (d, w) -> {
-                        DetorConfig.setSoundboardPath(slot, "");
-                        DetorConfig.setSoundboardName(slot, "Pad " + (slot + 1));
-                        if (onDone != null) onDone.run();
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
-            return;
-        }
-
-        names.add(0, "[Clear This Pad]");
+        names.add(0, "Browse All Phone Audio (System Picker)");
+        names.add(1, "[Clear This Pad]");
         new AlertDialog.Builder(ctx)
                 .setTitle("Assign Audio to Pad " + (slot + 1))
                 .setItems(names.toArray(new String[0]), (d, which) -> {
                     if (which == 0) {
+                        launchSoundboardAudioPicker(ctx, slot, onDone);
+                    } else if (which == 1) {
                         DetorConfig.setSoundboardPath(slot, "");
                         DetorConfig.setSoundboardName(slot, "Pad " + (slot + 1));
+                        if (onDone != null) onDone.run();
                     } else {
-                        String p = paths.get(which - 1);
+                        String p = paths.get(which - 2);
                         DetorConfig.setSoundboardPath(slot, p);
                         DetorConfig.setSoundboardName(slot, shortName(names.get(which)));
                         toast(ctx, "Assigned to Pad " + (slot + 1));
+                        if (onDone != null) onDone.run();
                     }
-                    if (onDone != null) onDone.run();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -723,7 +709,6 @@ public class DetorUiTools {
                 String tag = obj.optString("tag_name", DetorConfig.VERSION_NAME);
                 String notes = obj.optString("body", "New DetorGram update available.");
 
-                // Pick direct APK asset URL only — never expose repo page
                 String directApkUrl = null;
                 JSONArray assets = obj.optJSONArray("assets");
                 if (assets != null) {

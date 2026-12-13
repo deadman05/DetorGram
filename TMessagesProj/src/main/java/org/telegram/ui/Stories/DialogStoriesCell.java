@@ -334,7 +334,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         telegramLogoView = new ImageView(context);
-        telegramLogoView.setContentDescription(getString(R.string.AppName));
+        telegramLogoView.setContentDescription("DetorGram");
         telegramLogoView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         telegramLogoView.setImageResource(R.drawable.telegram_logo_2);
         telegramLogoView.setColorFilter(getTextLogoColor(), PorterDuff.Mode.MULTIPLY);
@@ -482,7 +482,8 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
             return;
         }
         TL_stories.PeerStories userStories = storiesController.getStories(cell.dialogId);
-        if (userStories == null && org.telegram.messenger.DetorStoriesManager.hasUserStories(cell.dialogId)) {
+        boolean detorHasRealTg = userStories != null && userStories.stories != null && !userStories.stories.isEmpty();
+        if (!detorHasRealTg && org.telegram.messenger.DetorStoriesManager.hasUserStories(cell.dialogId)) {
             org.telegram.ui.DetorStoriesSheet.openUserStoriesViewer(getContext(), currentAccount, cell.dialogId);
             return;
         }
@@ -530,7 +531,8 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
                 } else {
                     for (int i = 0; i < items.size(); i++) {
                         long dialogId = items.get(i).dialogId;
-                        if (storiesController.hasStories(dialogId)) {
+                        TL_stories.PeerStories _detorPs = storiesController.getStories(dialogId);
+                        if (_detorPs != null && _detorPs.stories != null && !_detorPs.stories.isEmpty()) {
                             peerIds.add(items.get(i).dialogId);
                         } else if (i <= position) {
                             position--;
