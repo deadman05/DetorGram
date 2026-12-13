@@ -106,33 +106,44 @@ jobs:
           python3 - << 'EOF'
           import pathlib, re
 
-          # Handles single-line, multi-line, single/double quotes, and optional parentheses
           abi_pat = re.compile(
               r'abiFilters(\s*\(?\s*)["\'][^"\']+["\'](?:\s*,\s*["\'][^"\']+["\'])+(\s*\)?)',
               re.MULTILINE
           )
-          split_pat = re.compile(
-              r'(include\s+)["\'](?:armeabi-v7a|arm64-v8a|x86|x86_64)["\'](?:\s*,\s*["\'](?:armeabi-v7a|arm64-v8a|x86|x86_64)["\'])+',
-              re.MULTILINE
-          )
 
-          total = 0
           for file_path in [
               "TMessagesProj/build.gradle",
-              "TMessagesProj_App/build.gradle",
               "TMessagesProj_AppStandalone/build.gradle",
           ]:
               p = pathlib.Path(file_path)
               if not p.exists():
+                  print(f"[SKIP] {file_path} not found")
                   continue
               text = p.read_text(encoding="utf-8")
               new_text, c1 = abi_pat.subn(r'abiFilters\1"arm64-v8a"\2', text)
-              new_text, c2 = split_pat.subn(r'\1"arm64-v8a"', new_text)
-              if c1 or c2:
+
+              # Restrict CMake targets block strictly to arm64-v8a in both library & app modules
+              c2 = 0
+              target_line = "targets 'tmessages.49', 'twidget'"
+              if target_line in new_text and "abiFilters 'arm64-v8a'" not in new_text:
+                  new_text = new_text.replace(
+                      target_line,
+                      target_line + "\n                abiFilters 'arm64-v8a'",
+                      1
+                  )
+                  c2 = 1
+
+              # Also add ndk abiFilters inside TMessagesProj defaultConfig
+              c3 = 0
+              if file_path == "TMessagesProj/build.gradle" and 'ndk { abiFilters "arm64-v8a" }' not in new_text:
+                  anchor = "        multiDexEnabled true"
+                  if anchor in new_text:
+                      new_text = new_text.replace(anchor, anchor + '\n        ndk { abiFilters "arm64-v8a" }', 1)
+                      c3 = 1
+
+              if new_text != text:
                   p.write_text(new_text, encoding="utf-8")
-                  print(f"Patched {file_path}: abiFilters={c1}, splits={c2}")
-                  total += c1 + c2
-          print(f"Total arm64 ABI blocks patched: {total}")
+              print(f"Patched {file_path}: abiFilters={c1}, cmake={c2}, ndk={c3}")
           EOF
 
       - name: Decode release keystore
@@ -280,11 +291,7 @@ jobs:
           else
             TASK=":TMessagesProj_AppStandalone:assembleAfatStandalone"
           fi
-          EXTRA_ARGS=""
-          if [ "${{ inputs.arch }}" = "arm64" ]; then
-            EXTRA_ARGS="-Pandroid.injected.build.abi=arm64-v8a"
-          fi
-          ./gradlew $TASK $EXTRA_ARGS \
+          ./gradlew $TASK \
             --no-daemon \
             --build-cache \
             --max-workers=4 \
@@ -293,6 +300,10 @@ jobs:
             -PRELEASE_KEY_PASSWORD="${{ secrets.KEY_PASSWORD }}"
           echo "=== ccache stats ==="
           ccache -s || true
+          echo "=== Collecting built APKs ==="
+          mkdir -p dist_apk
+          find TMessagesProj_AppStandalone -type f -name "*.apk" -print -exec cp -v {} dist_apk/ \;
+          ls -lh dist_apk/
 
       - name: Save ccache (Even if Java build fails)
         if: always() && steps.ccache-restore.outputs.cache-hit != 'true'
@@ -305,5 +316,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DetorGram-${{ inputs.build_type }}-${{ inputs.arch == 'afat' && 'Universal' || 'arm64' }}-APK
-          path: TMessagesProj_AppStandalone/build/outputs/apk/**/*.apk
+          path: dist_apk/*.apk
           if-no-files-found: error
