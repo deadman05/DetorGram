@@ -550,7 +550,7 @@ public class DetorUiTools {
                             false,
                             false,
                             (CharSequence) null,
-                            (SendMessagesHelper.SendMessageChatArguments) null,
+                            null,
                             0L,
                             0L
                     );
