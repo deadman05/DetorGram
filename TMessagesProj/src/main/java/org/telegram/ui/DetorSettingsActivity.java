@@ -178,6 +178,13 @@ public class DetorSettingsActivity extends BaseFragment {
         contentList.addView(banner);
 
         LinearLayout secCard = makeSectionCard(ctx, "Core Modules");
+        LinearLayout goldCard = DetorMicOverlay.buildGoldMicBoostCard(ctx, null);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        gLp.setMargins(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+        secCard.addView(goldCard, gLp);
+        secCard.addView(makeNavRow(ctx, R.drawable.msg_voicechat, 0xFFD32F2F, 0xFFFFB300, "Floating ⚡ Mic System Button",
+                "Tap to show/hide floating red ⚡ amp overlay on screen", DetorConfig.isFloatingMicButton() ? "ON" : "OFF", true,
+                v -> { DetorConfig.setFloatingMicButton(!DetorConfig.isFloatingMicButton()); android.widget.Toast.makeText(ctx, "Floating ⚡ Button: " + (DetorConfig.isFloatingMicButton() ? "ON" : "OFF"), android.widget.Toast.LENGTH_SHORT).show(); }));
         secCard.addView(makeNavRow(ctx, R.drawable.msg_stories_add, 0xFFFF4081, 0xFF7C4DFF, "DetorGram Stories",
                 "Free 24h Photo & Video Stories for DetorGram Users", "24H", true,
                 v -> DetorStoriesSheet.show(ctx, currentAccount)));

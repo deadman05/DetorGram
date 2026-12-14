@@ -68,6 +68,23 @@ public class DetorVcAudioEngine {
     private static volatile float soundboardGain = 1.3f;
     private static volatile boolean soundboardMuteMic = false;
 
+    // v4.5 Detor-Gram Mic System Live Amp + EQ controls
+    private static volatile boolean ampMasterOn = true;
+    private static volatile int ampGainSlider = 50;      // 0..100 (50 = 1.0x neutral)
+    private static volatile int ampVolumeSlider = 50;    // 0..100 (50 = 1.0x neutral)
+    private static volatile int ampBassSlider = 50;      // 0..100 (50 = 0 dB neutral)
+    private static volatile int ampTrebleSlider = 50;    // 0..100 (50 = 0 dB neutral)
+    private static volatile int ampEchoSlider = 0;       // 0..100 (0 = off)
+    private static volatile int ampMidsDb = 0;           // -12..+12 dB @ 1 kHz
+
+    // 1 kHz Peaking Biquad EQ coefficients & state
+    private static volatile float midB0 = 1f, midB1 = 0f, midB2 = 0f, midA1 = 0f, midA2 = 0f;
+    private static volatile int midLastSr = 0;
+    private static volatile int midLastDb = 999;
+    private static float midZ1 = 0f, midZ2 = 0f;
+    private static float eqBassLp = 0f;
+    private static float eqTrebleLp = 0f;
+
     // Soundboard playback buffer (48kHz mono PCM16)
     private static volatile short[] sbSamples = null;
     private static volatile int sbPos = 0;
@@ -130,10 +147,47 @@ public class DetorVcAudioEngine {
             echoEnabled = DetorConfig.isCallEcho();
             soundboardGain = DetorConfig.getSoundboardGain() / 100.0f;
             soundboardMuteMic = DetorConfig.isSoundboardMuteMic();
+
+            ampMasterOn = DetorConfig.isMicAmpMasterOn();
+            ampGainSlider = DetorConfig.getMicAmpGain();
+            ampVolumeSlider = DetorConfig.getMicAmpVolume();
+            ampBassSlider = DetorConfig.getMicAmpBass();
+            ampTrebleSlider = DetorConfig.getMicAmpTreble();
+            ampEchoSlider = DetorConfig.getMicAmpEcho();
+            ampMidsDb = DetorConfig.getMicAmpMidsDb();
+            recomputeMidsBiquad(midLastSr > 8000 ? midLastSr : 48000, ampMidsDb);
+
             try { org.telegram.messenger.voip.NativeInstance.setDetorMicBlinkOff(DetorConfig.isCallMicBlinkOff()); } catch (Throwable ignored) {}
             try { org.telegram.messenger.voip.NativeInstance.setDetorGhostSpeak(DetorConfig.isCallGhostSpeak()); } catch (Throwable ignored) {}
             initialized = true;
         } catch (Throwable ignored) {}
+    }
+
+    private static void recomputeMidsBiquad(int sr, int dbGain) {
+        midLastSr = sr;
+        midLastDb = dbGain;
+        if (dbGain == 0) {
+            midB0 = 1f; midB1 = 0f; midB2 = 0f; midA1 = 0f; midA2 = 0f;
+            return;
+        }
+        double A = Math.pow(10.0, dbGain / 40.0);
+        double w0 = 2.0 * Math.PI * 1000.0 / Math.max(8000, sr);
+        double cosW0 = Math.cos(w0);
+        double sinW0 = Math.sin(w0);
+        double alpha = sinW0 / (2.0 * 1.15); // Q = 1.15 musical vocal mid band
+
+        double b0 = 1.0 + alpha * A;
+        double b1 = -2.0 * cosW0;
+        double b2 = 1.0 - alpha * A;
+        double a0 = 1.0 + alpha / A;
+        double a1 = -2.0 * cosW0;
+        double a2 = 1.0 - alpha / A;
+
+        midB0 = (float) (b0 / a0);
+        midB1 = (float) (b1 / a0);
+        midB2 = (float) (b2 / a0);
+        midA1 = (float) (a1 / a0);
+        midA2 = (float) (a2 / a0);
     }
 
     private static void ensureInit() {
@@ -292,7 +346,7 @@ public class DetorVcAudioEngine {
                 String name = "DetorVC_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".wav";
                 File out = new File(dir, name);
                 recFile = new RandomAccessFile(out, "rw");
-                recFile.write(new byte[44]); // WAV header placeholder
+                recFile.write(new byte[44]);
                 recFilePath = out.getAbsolutePath();
                 recBytesWritten = 0;
                 recInLen = 0;
@@ -397,7 +451,7 @@ public class DetorVcAudioEngine {
                 int sr = 48000;
                 int minIn = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                 int minOut = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                int frameBytes = 960 * 2; // 20ms
+                int frameBytes = 960 * 2;
                 ar = new AudioRecord(MediaRecorder.AudioSource.MIC, sr, AudioFormat.CHANNEL_IN_MONO,
                         AudioFormat.ENCODING_PCM_16BIT, Math.max(minIn * 2, frameBytes * 2));
                 at = new AudioTrack.Builder()
@@ -469,7 +523,7 @@ public class DetorVcAudioEngine {
         }
     }
 
-    // ==================== 2. OUTGOING MIC DSP (VOICES + GLITCH + BOOST + SOUNDBOARD + REC) ====================
+    // ==================== 2. OUTGOING MIC DSP (VOICES + AMP/EQ + 1KHZ MIDS + GLITCH + SOUNDBOARD + REC) ====================
     public static void processOutgoingPcm(ByteBuffer buf, int bytesRead, int sampleRate, int channels) {
         ensureInit();
         if (buf == null || bytesRead <= 1) return;
@@ -482,13 +536,46 @@ public class DetorVcAudioEngine {
         short[] sb = sbSamples;
         boolean playingSb = (sb != null && sbPos < sb.length);
 
-        boolean needDsp = (preset != VOICE_OFF || gMode != GLITCH_OFF || gain > 1.02f || bass || echo || playingSb);
+        boolean ampOn = ampMasterOn;
+        int aGain = ampOn ? ampGainSlider : 50;
+        int aVol = ampOn ? ampVolumeSlider : 50;
+        int aBass = ampOn ? ampBassSlider : 50;
+        int aTreble = ampOn ? ampTrebleSlider : 50;
+        int aEcho = ampOn ? ampEchoSlider : 0;
+        int aMids = ampOn ? ampMidsDb : 0;
+
+        boolean hasAmpDsp = ampOn && (aGain != 50 || aVol != 50 || aBass != 50 || aTreble != 50 || aEcho > 0 || aMids != 0);
+        boolean needDsp = (preset != VOICE_OFF || gMode != GLITCH_OFF || Math.abs(gain - 1.0f) > 0.02f || bass || echo || playingSb || hasAmpDsp);
         if (!needDsp) {
             if (recordingVc) writeMixedRecChunk(buf, bytesRead);
             return;
         }
 
         int sr = sampleRate > 8000 ? sampleRate : 48000;
+        if (aMids != 0 && (midLastSr != sr || midLastDb != aMids)) {
+            recomputeMidsBiquad(sr, aMids);
+        }
+
+        // Precompute continuous amp/EQ factors
+        // Gain slider: 0 -> 0.25x, 50 -> 1.0x, 100 -> 2.4x
+        float preAmpGain = (aGain <= 50)
+                ? (0.25f + (aGain / 50.0f) * 0.75f)
+                : (1.0f + ((aGain - 50) / 50.0f) * 1.4f);
+        // Volume slider: 0 -> 0.0x, 50 -> 1.0x, 100 -> 2.0x
+        float outVolMult = (aVol / 50.0f);
+        float totalGain = gain * preAmpGain * outVolMult;
+
+        float bassAmt = (aBass - 50) / 50.0f;     // -1.0 .. +1.0
+        float trebleAmt = (aTreble - 50) / 50.0f; // -1.0 .. +1.0
+        float bassAlpha = Math.min(0.45f, 0.026f * (48000f / sr));
+        float trebAlpha = Math.min(0.85f, 0.36f * (48000f / sr));
+        float echoWet = (aEcho > 0) ? (0.08f + (aEcho / 100.0f) * 0.48f) : (echo ? 0.35f : 0f);
+        float echoFb = (aEcho > 0) ? (0.14f + (aEcho / 100.0f) * 0.38f) : 0.32f;
+        boolean doEcho = (echoWet > 0.001f) && preset != VOICE_STAGE && preset != VOICE_MONSTER;
+
+        float mb0 = midB0, mb1 = midB1, mb2 = midB2, ma1 = midA1, ma2 = midA2;
+        boolean doMids = (aMids != 0);
+
         int samples = bytesRead / 2;
         int ch = channels > 0 ? channels : 1;
 
@@ -499,23 +586,45 @@ public class DetorVcAudioEngine {
             if (preset != VOICE_OFF) {
                 x = applyVoicePreset(x, preset, sr);
             }
-            if (bass) {
-                float lpAlpha = 0.025f * (48000f / sr);
-                lpState += lpAlpha * (x - lpState);
-                x = x + lpState * 0.65f;
+
+            // Continuous Bass EQ + Legacy Bass Boost switch
+            if (bass || Math.abs(bassAmt) > 0.02f) {
+                eqBassLp += bassAlpha * (x - eqBassLp);
+                float bScale = (bass ? 0.65f : 0f) + (bassAmt > 0 ? bassAmt * 0.95f : bassAmt * 0.55f);
+                x = x + eqBassLp * bScale;
             }
-            if (echo && preset != VOICE_STAGE && preset != VOICE_MONSTER) {
-                int d1 = Math.min(ECHO_BUF_SIZE - 2, (int) (sr * 0.11f));
+
+            // 1 kHz Mids Peaking Biquad EQ (-12 dB .. +12 dB)
+            if (doMids) {
+                float y = mb0 * x + midZ1;
+                midZ1 = mb1 * x - ma1 * y + midZ2;
+                midZ2 = mb2 * x - ma2 * y;
+                x = y;
+            }
+
+            // Continuous Treble EQ
+            if (Math.abs(trebleAmt) > 0.02f) {
+                eqTrebleLp += trebAlpha * (x - eqTrebleLp);
+                float highBand = x - eqTrebleLp;
+                float tScale = (trebleAmt > 0) ? (trebleAmt * 1.15f) : (trebleAmt * 0.65f);
+                x = x + highBand * tScale;
+            }
+
+            // Adjustable Echo
+            if (doEcho) {
+                int d1 = Math.min(ECHO_BUF_SIZE - 2, (int) (sr * 0.115f));
                 float delayed = echoRing[(echoWriteIdx - d1) & ECHO_BUF_MASK];
-                echoRing[echoWriteIdx] = x + delayed * 0.32f;
+                echoRing[echoWriteIdx] = softLimit(x + delayed * echoFb);
                 echoWriteIdx = (echoWriteIdx + 1) & ECHO_BUF_MASK;
-                x = x * 0.82f + delayed * 0.35f;
+                x = x * (1.0f - echoWet * 0.35f) + delayed * echoWet;
             }
+
             if (gMode != GLITCH_OFF && (i % ch == 0)) {
                 x = applyGlitch(x, gMode, sr);
             }
-            if (gain > 1.02f) {
-                x = x * gain;
+
+            if (Math.abs(totalGain - 1.0f) > 0.02f) {
+                x = x * totalGain;
             }
 
             // Inject Soundboard clip

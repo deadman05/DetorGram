@@ -539,6 +539,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         });
         actionBarLayout.setDelegate(this);
+        frameLayout.post(() -> org.telegram.ui.DetorMicOverlay.attachToLaunchActivity(LaunchActivity.this));
         Theme.loadWallpaper(true);
 
         checkCurrentAccount();

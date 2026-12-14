@@ -713,10 +713,12 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
     }
 
     public void setTitle(CharSequence value) {
+        /* DETOR_TITLE_LOCK */ if (value != null && ("Telegram".equals(value.toString()) || "Telegram Beta".equals(value.toString()))) { value = "DetorGram"; }
         setTitle(value, null);
     }
 
     public void setTitle(CharSequence value, Drawable rightDrawable) {
+        /* DETOR_TITLE_LOCK */ if (value != null && ("Telegram".equals(value.toString()) || "Telegram Beta".equals(value.toString()))) { value = "DetorGram"; }
         if (value != null && titleTextView[0] == null) {
             createTitleTextView(0);
         }

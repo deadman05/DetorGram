@@ -597,4 +597,47 @@ public class DetorConfig {
         DetorVcAudioEngine.syncConfig();
         return count;
     }
+
+    // ==================== v4.5 DETOR-GRAM MIC SYSTEM CONTROLS ====================
+    public static boolean isFloatingMicButton() { return getPrefs().getBoolean("floating_mic_btn", true); }
+    public static void setFloatingMicButton(boolean v) {
+        getPrefs().edit().putBoolean("floating_mic_btn", v).apply();
+        try { org.telegram.ui.DetorMicOverlay.refreshVisibility(); } catch (Throwable ignored) {}
+    }
+    public static boolean isMicAmpMasterOn() { return getPrefs().getBoolean("mic_amp_master_on", true); }
+    public static void setMicAmpMasterOn(boolean v) {
+        getPrefs().edit().putBoolean("mic_amp_master_on", v).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+    public static int getMicAmpGain() { return getPrefs().getInt("mic_amp_gain", 50); }
+    public static void setMicAmpGain(int v) {
+        getPrefs().edit().putInt("mic_amp_gain", Math.max(0, Math.min(100, v))).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+    public static int getMicAmpVolume() { return getPrefs().getInt("mic_amp_volume", 50); }
+    public static void setMicAmpVolume(int v) {
+        getPrefs().edit().putInt("mic_amp_volume", Math.max(0, Math.min(100, v))).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+    public static int getMicAmpBass() { return getPrefs().getInt("mic_amp_bass", 50); }
+    public static void setMicAmpBass(int v) {
+        getPrefs().edit().putInt("mic_amp_bass", Math.max(0, Math.min(100, v))).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+    public static int getMicAmpTreble() { return getPrefs().getInt("mic_amp_treble", 50); }
+    public static void setMicAmpTreble(int v) {
+        getPrefs().edit().putInt("mic_amp_treble", Math.max(0, Math.min(100, v))).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+    public static int getMicAmpEcho() { return getPrefs().getInt("mic_amp_echo", 0); }
+    public static void setMicAmpEcho(int v) {
+        getPrefs().edit().putInt("mic_amp_echo", Math.max(0, Math.min(100, v))).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+    public static int getMicAmpMidsDb() { return getPrefs().getInt("mic_amp_mids_db", 0); }
+    public static void setMicAmpMidsDb(int v) {
+        getPrefs().edit().putInt("mic_amp_mids_db", Math.max(-12, Math.min(12, v))).apply();
+        DetorVcAudioEngine.syncConfig();
+    }
+
 }

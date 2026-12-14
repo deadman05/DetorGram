@@ -21,10 +21,12 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.UUID;
 
 public class DetorStoriesManager {
@@ -33,6 +35,13 @@ public class DetorStoriesManager {
     private static final String API_KEY = "DETORGRAM_STORIES_V4_KEY";
     private static final long MAX_VIDEO_BYTES = 14L * 1024L * 1024L;
     private static final long REFRESH_INTERVAL_MS = 35_000L;
+
+    public static class ViewerEntry {
+        public long userId;
+        public String name;
+        public String username;
+        public long viewedAt;
+    }
 
     public static class StoryItem {
         public String id;
@@ -46,10 +55,15 @@ public class DetorStoriesManager {
         public long expiresAt;
         public int viewsCount;
         public boolean viewed;
+        public List<ViewerEntry> viewers = new ArrayList<>();
     }
 
     public interface FeedCallback {
         void onResult(List<StoryItem> stories, String error);
+    }
+
+    public interface ViewersCallback {
+        void onResult(List<ViewerEntry> viewers, String error);
     }
 
     public interface UploadCallback {
@@ -122,7 +136,6 @@ public class DetorStoriesManager {
             }
         }
 
-        // Register lightweight placeholder users for unknown DetorGram users so native DialogStoriesCell renders name + avatar cleanly
         try {
             MessagesController mc = MessagesController.getInstance(account);
             if (stories != null) {
@@ -194,7 +207,17 @@ public class DetorStoriesManager {
     }
 
     public static void markStoryViewedAndNotify(int account, StoryItem item, long viewerId) {
-        if (item == null || TextUtils.isEmpty(item.id)) return;
+        if (item == null || TextUtils.isEmpty(item.id) || viewerId <= 0) return;
+        // Owner viewing own story should not inflate viewer count (Instagram/WhatsApp/Telegram behavior)
+        if (item.userId == viewerId) {
+            item.viewed = true;
+            return;
+        }
+        TLRPC.User me = UserConfig.getInstance(account).getCurrentUser();
+        String myName = me != null ? UserObject.getUserName(me) : ("User " + viewerId);
+        String myUname = me != null ? UserObject.getPublicUsername(me) : "";
+        if (myUname == null) myUname = "";
+
         if (!item.viewed) {
             item.viewed = true;
             item.viewsCount++;
@@ -207,11 +230,11 @@ public class DetorStoriesManager {
                     }
                 }
             }
-            markViewedAsync(item.id, viewerId);
             try {
                 NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.storiesUpdated);
             } catch (Throwable ignored) {}
         }
+        markViewedAsync(item.id, viewerId, myName, myUname);
     }
 
     // ==================== BACKEND NETWORK CALLS ====================
@@ -257,6 +280,7 @@ public class DetorStoriesManager {
                         item.expiresAt = o.optLong("expires_at", 0L);
                         item.viewsCount = o.optInt("views_count", 0);
                         item.viewed = o.optBoolean("viewed", false);
+                        item.viewers = parseViewersArray(o.optJSONArray("viewers_list"));
                         if (!item.id.isEmpty() && !item.mediaUrl.isEmpty()) {
                             list.add(item);
                         }
@@ -269,6 +293,69 @@ public class DetorStoriesManager {
                 if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    public static void fetchViewersAsync(final String storyId, final ViewersCallback cb) {
+        if (TextUtils.isEmpty(storyId)) {
+            postViewers(cb, new ArrayList<>(), null);
+            return;
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String urlStr = API_URL + "?action=viewers&story_id=" + URLEncoder.encode(storyId, "UTF-8");
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("X-Detor-Key", API_KEY);
+                conn.setRequestProperty("User-Agent", "DetorGram/" + DetorConfig.VERSION_NAME);
+
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                String body = readStream(is);
+                if (code != 200) {
+                    postViewers(cb, null, "Server error (" + code + ")");
+                    return;
+                }
+                JSONObject root = new JSONObject(body);
+                if (!root.optBoolean("ok", false)) {
+                    postViewers(cb, null, root.optString("error", "Could not load viewers"));
+                    return;
+                }
+                List<ViewerEntry> viewers = parseViewersArray(root.optJSONArray("viewers"));
+                synchronized (cacheLock) {
+                    for (StoryItem s : cachedStories) {
+                        if (storyId.equals(s.id)) {
+                            s.viewers = viewers;
+                            s.viewsCount = viewers.size();
+                            break;
+                        }
+                    }
+                }
+                postViewers(cb, viewers, null);
+            } catch (Throwable t) {
+                postViewers(cb, null, t.getMessage() != null ? t.getMessage() : "Network error");
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    private static List<ViewerEntry> parseViewersArray(JSONArray arr) {
+        List<ViewerEntry> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject vo = arr.optJSONObject(i);
+            if (vo == null) continue;
+            ViewerEntry ve = new ViewerEntry();
+            ve.userId = parseLongSafe(vo.optString("user_id", "0"));
+            ve.name = vo.optString("name", "Detor User");
+            ve.username = vo.optString("username", "");
+            ve.viewedAt = vo.optLong("viewed_at", 0L);
+            out.add(ve);
+        }
+        return out;
     }
 
     public static void uploadStoryAsync(final int account, final File file, final boolean isVideo, final String caption, final UploadCallback cb) {
@@ -357,12 +444,15 @@ public class DetorStoriesManager {
         });
     }
 
-    public static void markViewedAsync(final String storyId, final long viewerId) {
+    public static void markViewedAsync(final String storyId, final long viewerId, final String viewerName, final String viewerUsername) {
         if (TextUtils.isEmpty(storyId) || viewerId <= 0) return;
         Utilities.globalQueue.postRunnable(() -> {
             HttpURLConnection conn = null;
             try {
-                String urlStr = API_URL + "?action=view&story_id=" + URLEncoder.encode(storyId, "UTF-8") + "&viewer_id=" + viewerId;
+                String urlStr = API_URL + "?action=view&story_id=" + URLEncoder.encode(storyId, "UTF-8")
+                        + "&viewer_id=" + viewerId
+                        + "&viewer_name=" + URLEncoder.encode(viewerName != null ? viewerName : "", "UTF-8")
+                        + "&viewer_username=" + URLEncoder.encode(viewerUsername != null ? viewerUsername : "", "UTF-8");
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(6000);
@@ -459,6 +549,18 @@ public class DetorStoriesManager {
         return (diff / 3600) + "h ago";
     }
 
+    public static String formatSeenTime(long viewedSec) {
+        if (viewedSec <= 0) return "";
+        long diff = Math.max(0L, (System.currentTimeMillis() / 1000L) - viewedSec);
+        if (diff < 60) return "Just now";
+        if (diff < 3600) return (diff / 60) + "m ago";
+        try {
+            return new SimpleDateFormat("h:mm a", Locale.US).format(new Date(viewedSec * 1000L));
+        } catch (Throwable e) {
+            return (diff / 3600) + "h ago";
+        }
+    }
+
     private static byte[] compressImageIfNeeded(File file) throws Exception {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
@@ -521,6 +623,12 @@ public class DetorStoriesManager {
     }
 
     private static void postFeed(FeedCallback cb, List<StoryItem> list, String err) {
+        AndroidUtilities.runOnUIThread(() -> {
+            if (cb != null) cb.onResult(list, err);
+        });
+    }
+
+    private static void postViewers(ViewersCallback cb, List<ViewerEntry> list, String err) {
         AndroidUtilities.runOnUIThread(() -> {
             if (cb != null) cb.onResult(list, err);
         });
